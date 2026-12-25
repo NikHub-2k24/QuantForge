@@ -1,0 +1,27 @@
+[package]
+name = "quantforge-backtester"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+quantforge-event-engine.workspace = true
+quantforge-execution-simulator.workspace = true
+quantforge-market-data.workspace = true
+quantforge-portfolio.workspace = true
+quantforge-risk.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+quantforge-orderbook.workspace = true
+rust_decimal_macros.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "replay_bench"
+harness = false

@@ -1,0 +1,316 @@
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand, ValueEnum};
+use quantforge_backtester::{
+    BacktestConfig, BuyAndHoldStrategy, MovingAverageCrossoverStrategy, equity_curve_to_csv,
+    run_backtest,
+};
+use quantforge_event_engine::{EventHandler, MarketView, ReplayConfig, ReplayEngine};
+use quantforge_market_data::{
+    EventSource, KrakenRecorder, KrakenRecorderConfig, SyntheticFixtureConfig,
+    generate_synthetic_btcusd_events,
+};
+use quantforge_storage::{
+    EventWriter, read_events_jsonl, write_events_jsonl, write_json_file, write_text_file,
+};
+use rust_decimal::Decimal;
+use std::path::PathBuf;
+use std::time::Duration;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser)]
+#[command(
+    name = "quantforge",
+    version,
+    about = "QuantForge — public crypto market data recorder, deterministic replay engine, and backtester (NO live trading)."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum StrategyArg {
+    BuyAndHold,
+    MaCross,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Record live read-only public Spot WebSocket v2 data from Kraken.
+    Record {
+        #[arg(long, default_value = "BTC/USD")]
+        symbol: String,
+        #[arg(long, default_value_t = 10)]
+        depth: usize,
+        #[arg(long, default_value_t = 15)]
+        duration_secs: u64,
+        #[arg(long)]
+        max_events: Option<usize>,
+        #[arg(long, default_value = "data/kraken_btcusd.jsonl")]
+        output: PathBuf,
+    },
+    /// Generate a clearly labeled offline synthetic BTC/USD fixture with valid Kraken CRC32 checksums.
+    GenerateFixture {
+        #[arg(long, default_value = "fixtures/synthetic_btcusd.jsonl")]
+        output: PathBuf,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t = 10)]
+        depth: usize,
+        #[arg(long, default_value_t = 400)]
+        steps: usize,
+        #[arg(long)]
+        inject_bad_checksum_at: Option<usize>,
+    },
+    /// Validate and inspect an event log (SHA-256 sidecar + CRC32 book integrity + timestamps).
+    Inspect {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        depth: usize,
+        #[arg(long, default_value_t = false)]
+        strict: bool,
+    },
+    /// Deterministically replay an event log, simulate a strategy, and write report + equity curve.
+    Replay {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long, value_enum, default_value_t = StrategyArg::MaCross)]
+        strategy: StrategyArg,
+        #[arg(long, default_value = "data/reports")]
+        output_dir: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        depth: usize,
+        #[arg(long, default_value = "100000")]
+        initial_cash: Decimal,
+        #[arg(long, default_value_t = 50)]
+        latency_ms: i64,
+        #[arg(long, default_value = "16")]
+        maker_fee_bps: Decimal,
+        #[arg(long, default_value = "26")]
+        taker_fee_bps: Decimal,
+        #[arg(long, default_value_t = true)]
+        verify_determinism: bool,
+    },
+}
+
+struct NoopHandler;
+impl EventHandler for NoopHandler {
+    type Error = std::convert::Infallible;
+    fn on_market_event(&mut self, _view: &MarketView<'_>) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Record {
+            symbol,
+            depth,
+            duration_secs,
+            max_events,
+            output,
+        } => {
+            let recorder = KrakenRecorder::new(KrakenRecorderConfig {
+                symbol: symbol.clone(),
+                depth,
+                duration: Duration::from_secs(duration_secs),
+                max_events,
+                ..Default::default()
+            })
+            .context("invalid recorder configuration")?;
+
+            let mut writer =
+                EventWriter::create(&output, &symbol, EventSource::KrakenSpotWsV2, None)
+                    .context("failed creating event writer")?;
+            let stats = recorder
+                .record(|ev| {
+                    writer.write_event(ev)?;
+                    Ok(())
+                })
+                .await
+                .context("recording failed")?;
+            let (written, sha256) = writer.finish().context("failed finalizing event log")?;
+            println!(
+                "Recorded {written} events from {} to {} (sha256={sha256})",
+                EventSource::KrakenSpotWsV2.label(),
+                output.display()
+            );
+            println!("{stats:?}");
+        }
+        Commands::GenerateFixture {
+            output,
+            seed,
+            depth,
+            steps,
+            inject_bad_checksum_at,
+        } => {
+            let cfg = SyntheticFixtureConfig {
+                seed,
+                depth,
+                steps,
+                inject_bad_checksum_at,
+                ..Default::default()
+            };
+            let events = generate_synthetic_btcusd_events(&cfg);
+            let sha256 = write_events_jsonl(
+                &output,
+                &cfg.symbol,
+                EventSource::SyntheticFixture,
+                &events,
+                Some(cfg.start_ts_ns),
+            )?;
+            println!(
+                "Generated {} {} events at {} (sha256={sha256})",
+                events.len(),
+                EventSource::SyntheticFixture.label(),
+                output.display()
+            );
+        }
+        Commands::Inspect {
+            input,
+            depth,
+            strict,
+        } => {
+            let (header, events, sha256) = read_events_jsonl(&input, true)?;
+            let engine = ReplayEngine::new(ReplayConfig {
+                symbol: header.symbol.clone(),
+                depth,
+                strict_book_validation: strict,
+            })?;
+            let mut h = NoopHandler;
+            let stats = engine.replay(&events, &mut h)?;
+            println!("File:        {}", input.display());
+            println!("SHA-256:     {sha256} (verified if sidecar present)");
+            println!(
+                "Source:      {} (is_synthetic={})",
+                header.source.label(),
+                header.is_synthetic
+            );
+            println!("Symbol:      {}", header.symbol);
+            println!(
+                "Events:      {} (observed={}, synthetic={})",
+                stats.total_events, stats.observed_events, stats.synthetic_events
+            );
+            println!("Snapshots:   {}", stats.book_snapshots);
+            println!("Updates:     {}", stats.book_updates);
+            println!("Trades:      {}", stats.trades);
+            println!("Checksum err:{}", stats.checksum_failures);
+            println!("Invalidated: {}", stats.book_invalidations);
+            println!("TS regress:  {}", stats.exchange_ts_regressions);
+        }
+        Commands::Replay {
+            input,
+            strategy,
+            output_dir,
+            depth,
+            initial_cash,
+            latency_ms,
+            maker_fee_bps,
+            taker_fee_bps,
+            verify_determinism,
+        } => {
+            let (header, events, sha256) = read_events_jsonl(&input, true)?;
+            let mut cfg = BacktestConfig {
+                symbol: header.symbol.clone(),
+                book_depth: depth,
+                strict_book_validation: false,
+                ..Default::default()
+            };
+            cfg.portfolio.initial_cash_usd = initial_cash;
+            cfg.execution.latency_ns = latency_ms * 1_000_000;
+            cfg.execution.maker_fee_bps = maker_fee_bps;
+            cfg.execution.taker_fee_bps = taker_fee_bps;
+
+            let outcome = match strategy {
+                StrategyArg::BuyAndHold => {
+                    let mut s = BuyAndHoldStrategy::default();
+                    run_backtest(&events, &cfg, &mut s)?
+                }
+                StrategyArg::MaCross => {
+                    let mut s = MovingAverageCrossoverStrategy::default();
+                    run_backtest(&events, &cfg, &mut s)?
+                }
+            };
+
+            if verify_determinism {
+                let second = match strategy {
+                    StrategyArg::BuyAndHold => {
+                        let mut s = BuyAndHoldStrategy::default();
+                        run_backtest(&events, &cfg, &mut s)?
+                    }
+                    StrategyArg::MaCross => {
+                        let mut s = MovingAverageCrossoverStrategy::default();
+                        run_backtest(&events, &cfg, &mut s)?
+                    }
+                };
+                if serde_json::to_string(&outcome.report)? != serde_json::to_string(&second.report)?
+                    || outcome.equity_curve != second.equity_curve
+                {
+                    bail!("determinism verification FAILED: repeated replay diverged");
+                }
+            }
+
+            let report_path =
+                output_dir.join(format!("{}_report.json", outcome.report.strategy_name));
+            let equity_path =
+                output_dir.join(format!("{}_equity_curve.csv", outcome.report.strategy_name));
+            write_json_file(&report_path, &outcome.report)?;
+            let csv = equity_curve_to_csv(&outcome.equity_curve, outcome.report.is_synthetic_data);
+            write_text_file(&equity_path, &csv)?;
+
+            println!("Data source: {}", outcome.report.data_source_notice);
+            println!("Input SHA256:{sha256}");
+            println!("Strategy:    {}", outcome.report.strategy_name);
+            println!(
+                "Events:      {} (snapshots={}, updates={}, trades={}, checksum_err={})",
+                outcome.report.replay_stats.total_events,
+                outcome.report.replay_stats.book_snapshots,
+                outcome.report.replay_stats.book_updates,
+                outcome.report.replay_stats.trades,
+                outcome.report.replay_stats.checksum_failures,
+            );
+            println!(
+                "Fills:       {} simulated (partial={}, maker={}, taker={})",
+                outcome.report.execution_summary.total_fills,
+                outcome.report.execution_summary.partial_fills,
+                outcome.report.execution_summary.maker_fills,
+                outcome.report.execution_summary.taker_fills,
+            );
+            println!(
+                "Equity:      {} -> {} ({:.4}%)",
+                outcome.report.metrics.initial_equity_usd,
+                outcome.report.metrics.final_equity_usd.round_dp(4),
+                outcome.report.metrics.total_return_pct.round_dp(4),
+            );
+            println!(
+                "Fees paid:   {}",
+                outcome.report.metrics.total_fees_paid_usd.round_dp(4)
+            );
+            println!(
+                "Max DD:      {} ({}%)",
+                outcome.report.metrics.max_drawdown_abs_usd.round_dp(4),
+                outcome.report.metrics.max_drawdown_pct.round_dp(4),
+            );
+            println!(
+                "Determinism: {}",
+                if verify_determinism {
+                    "VERIFIED (byte-for-byte)"
+                } else {
+                    "skipped"
+                }
+            );
+            println!("Wrote:       {}", report_path.display());
+            println!("Wrote:       {}", equity_path.display());
+        }
+    }
+    Ok(())
+}

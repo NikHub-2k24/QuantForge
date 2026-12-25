@@ -1,0 +1,507 @@
+//! Event-driven backtesting harness pairing [`ReplayEngine`], [`ExecutionSimulator`],
+//! [`RiskManager`], [`Portfolio`], and validation benchmark strategies.
+
+use quantforge_event_engine::{
+    EventHandler, MarketView, ReplayConfig, ReplayEngine, ReplayError, ReplayStats,
+};
+use quantforge_execution_simulator::{
+    ExecutionConfig, ExecutionSimulator, Fill, OrderRequest, OrderSide, OrderType, QueueAssumption,
+    TimeInForce,
+};
+use quantforge_market_data::{EventPayload, MarketEvent};
+use quantforge_portfolio::{EquityPoint, Portfolio, PortfolioConfig, PortfolioError};
+use quantforge_risk::{
+    MonteCarloConfig, MonteCarloResult, PerformanceMetrics, RiskDecision, RiskLimits, RiskManager,
+    StressScenario, compute_metrics, run_seeded_monte_carlo,
+};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use thiserror::Error;
+
+/// Strategy interface receiving strictly point-in-time market views (no look-ahead).
+pub trait Strategy {
+    fn name(&self) -> &str;
+    fn on_event(&mut self, view: &MarketView<'_>, portfolio: &Portfolio) -> Vec<OrderRequest>;
+}
+
+/// Simple buy-and-hold validation benchmark strategy.
+pub struct BuyAndHoldStrategy {
+    allocation_fraction: Decimal,
+    entered: bool,
+}
+
+impl BuyAndHoldStrategy {
+    pub fn new(allocation_fraction: Decimal) -> Self {
+        Self {
+            allocation_fraction,
+            entered: false,
+        }
+    }
+}
+
+impl Default for BuyAndHoldStrategy {
+    fn default() -> Self {
+        Self::new(Decimal::new(90, 2)) // 90% allocation leaves fee/slippage buffer.
+    }
+}
+
+impl Strategy for BuyAndHoldStrategy {
+    fn name(&self) -> &str {
+        "buy-and-hold"
+    }
+
+    fn on_event(&mut self, view: &MarketView<'_>, portfolio: &Portfolio) -> Vec<OrderRequest> {
+        if self.entered || !view.orderbook.is_synchronized() {
+            return Vec::new();
+        }
+        let Some(ask) = view.orderbook.best_ask() else {
+            return Vec::new();
+        };
+        if ask.price <= Decimal::ZERO {
+            return Vec::new();
+        }
+        let budget = portfolio.cash_usd() * self.allocation_fraction;
+        let qty = (budget / ask.price).round_dp(6);
+        if qty <= Decimal::ZERO {
+            return Vec::new();
+        }
+        self.entered = true;
+        vec![OrderRequest {
+            side: OrderSide::Buy,
+            order_type: OrderType::Market,
+            qty,
+            limit_price: None,
+            time_in_force: TimeInForce::IOC,
+            tag: "buy_and_hold_entry".to_string(),
+        }]
+    }
+}
+
+/// Simple unoptimized moving-average crossover benchmark strategy for engine validation.
+///
+/// Updates SMAs strictly on synchronized L2 mid-price snapshots/updates and enforces
+/// a cooldown in events to prevent rapid flapping on noisy books.
+pub struct MovingAverageCrossoverStrategy {
+    fast_window: usize,
+    slow_window: usize,
+    allocation_fraction: Decimal,
+    cooldown_events: usize,
+    prices: VecDeque<Decimal>,
+    prev_fast_above_slow: Option<bool>,
+    events_since_trade: usize,
+}
+
+impl MovingAverageCrossoverStrategy {
+    pub fn new(
+        fast_window: usize,
+        slow_window: usize,
+        allocation_fraction: Decimal,
+        cooldown_events: usize,
+    ) -> Self {
+        assert!(fast_window > 0 && slow_window > fast_window);
+        Self {
+            fast_window,
+            slow_window,
+            allocation_fraction,
+            cooldown_events,
+            prices: VecDeque::with_capacity(slow_window),
+            prev_fast_above_slow: None,
+            events_since_trade: cooldown_events,
+        }
+    }
+}
+
+impl Default for MovingAverageCrossoverStrategy {
+    fn default() -> Self {
+        Self::new(8, 24, Decimal::new(50, 2), 10)
+    }
+}
+
+impl Strategy for MovingAverageCrossoverStrategy {
+    fn name(&self) -> &str {
+        "ma-crossover"
+    }
+
+    fn on_event(&mut self, view: &MarketView<'_>, portfolio: &Portfolio) -> Vec<OrderRequest> {
+        if !matches!(
+            view.event.payload,
+            EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
+        ) {
+            return Vec::new();
+        }
+        self.events_since_trade = self.events_since_trade.saturating_add(1);
+        let Some(mid) = view.orderbook.mid_price() else {
+            return Vec::new();
+        };
+        if self.prices.len() == self.slow_window {
+            self.prices.pop_front();
+        }
+        self.prices.push_back(mid);
+        if self.prices.len() < self.slow_window {
+            return Vec::new();
+        }
+
+        let slow_sum: Decimal = self.prices.iter().copied().sum();
+        let fast_sum: Decimal = self
+            .prices
+            .iter()
+            .rev()
+            .take(self.fast_window)
+            .copied()
+            .sum();
+        let fast_sma = fast_sum / Decimal::from(self.fast_window as u64);
+        let slow_sma = slow_sum / Decimal::from(self.slow_window as u64);
+        let fast_above = fast_sma > slow_sma;
+
+        let prev = self.prev_fast_above_slow;
+        self.prev_fast_above_slow = Some(fast_above);
+        if self.events_since_trade < self.cooldown_events {
+            return Vec::new();
+        }
+
+        match (prev, fast_above) {
+            (Some(false), true) if portfolio.position_qty().is_zero() => {
+                let ask_px = view.orderbook.best_ask().map(|l| l.price).unwrap_or(mid);
+                let budget = portfolio.cash_usd() * self.allocation_fraction;
+                let qty = (budget / ask_px).round_dp(6);
+                if qty <= Decimal::ZERO {
+                    return Vec::new();
+                }
+                self.events_since_trade = 0;
+                vec![OrderRequest {
+                    side: OrderSide::Buy,
+                    order_type: OrderType::Market,
+                    qty,
+                    limit_price: None,
+                    time_in_force: TimeInForce::IOC,
+                    tag: "ma_cross_long_entry".to_string(),
+                }]
+            }
+            (Some(true), false) if portfolio.position_qty() > Decimal::ZERO => {
+                self.events_since_trade = 0;
+                vec![OrderRequest {
+                    side: OrderSide::Sell,
+                    order_type: OrderType::Market,
+                    qty: portfolio.position_qty(),
+                    limit_price: None,
+                    time_in_force: TimeInForce::IOC,
+                    tag: "ma_cross_long_exit".to_string(),
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Complete configuration for a deterministic backtest run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacktestConfig {
+    pub symbol: String,
+    pub book_depth: usize,
+    pub strict_book_validation: bool,
+    pub portfolio: PortfolioConfig,
+    pub execution: ExecutionConfig,
+    pub risk: RiskLimits,
+    pub monte_carlo: Option<MonteCarloConfig>,
+}
+
+impl Default for BacktestConfig {
+    fn default() -> Self {
+        Self {
+            symbol: "BTC/USD".to_string(),
+            book_depth: 10,
+            strict_book_validation: false,
+            portfolio: PortfolioConfig::default(),
+            execution: ExecutionConfig::default(),
+            risk: RiskLimits::default(),
+            monte_carlo: Some(MonteCarloConfig {
+                seed: 42,
+                iterations: 500,
+            }),
+        }
+    }
+}
+
+impl BacktestConfig {
+    /// Returns a stressed copy of this config without mutating the baseline.
+    pub fn with_stress(&self, scenario: &StressScenario) -> Self {
+        let mut out = self.clone();
+        out.execution.maker_fee_bps *= scenario.fee_multiplier;
+        out.execution.taker_fee_bps *= scenario.fee_multiplier;
+        out.execution.latency_ns = out
+            .execution
+            .latency_ns
+            .saturating_add(scenario.extra_latency_ns);
+        out.execution.extra_taker_slippage_bps += scenario.extra_taker_slippage_bps;
+        out
+    }
+}
+
+/// Execution summary distinguishing modeled fills from observed market events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionSummary {
+    pub fill_origin: String,
+    pub queue_assumption: QueueAssumption,
+    pub orders_submitted: usize,
+    pub risk_rejected_orders: usize,
+    pub submission_errors: usize,
+    pub rejected_fills: usize,
+    pub total_fills: usize,
+    pub partial_fills: usize,
+    pub maker_fills: usize,
+    pub taker_fills: usize,
+    pub open_orders_at_end: usize,
+    pub canceled_unfilled_qty: Decimal,
+}
+
+/// Full structured report exported as JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BacktestReport {
+    pub strategy_name: String,
+    pub symbol: String,
+    pub is_synthetic_data: bool,
+    pub data_source_notice: String,
+    pub config: BacktestConfig,
+    pub replay_stats: ReplayStats,
+    pub execution_summary: ExecutionSummary,
+    pub metrics: PerformanceMetrics,
+    pub monte_carlo: Option<MonteCarloResult>,
+    pub fills: Vec<Fill>,
+}
+
+/// Output of [`run_backtest`]: report + full mark-to-market equity curve.
+#[derive(Debug, Clone)]
+pub struct BacktestOutcome {
+    pub report: BacktestReport,
+    pub equity_curve: Vec<EquityPoint>,
+}
+
+#[derive(Debug, Error)]
+pub enum BacktestError {
+    #[error("portfolio error: {0}")]
+    Portfolio(#[from] PortfolioError),
+    #[error("replay error: {0}")]
+    Replay(String),
+}
+
+struct BacktestDriver<'a, S: Strategy> {
+    strategy: &'a mut S,
+    sim: ExecutionSimulator,
+    risk: RiskManager,
+    portfolio: Portfolio,
+    orders_submitted: usize,
+    risk_rejected_orders: usize,
+    submission_errors: usize,
+    rejected_fills: usize,
+}
+
+impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
+    type Error = PortfolioError;
+
+    fn on_market_event(&mut self, view: &MarketView<'_>) -> Result<(), Self::Error> {
+        let mut fills = Vec::new();
+        match &view.event.payload {
+            EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. } => {
+                fills = self.sim.on_book(view.sim_time_ns, view.orderbook);
+            }
+            EventPayload::Trade(trade) => {
+                fills = self.sim.on_trade(view.sim_time_ns, view.orderbook, trade);
+            }
+            _ => {}
+        }
+
+        for fill in fills {
+            if self.portfolio.apply_fill(&fill).is_err() {
+                self.rejected_fills += 1;
+            }
+        }
+
+        // Mark portfolio to market on synchronized L2 mid-price.
+        if let Some(mid) = view.orderbook.mid_price() {
+            if matches!(
+                view.event.payload,
+                EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
+            ) {
+                self.portfolio.mark_to_market(view.sim_time_ns, mid)?;
+            }
+
+            let requests = self.strategy.on_event(view, &self.portfolio);
+            for req in requests {
+                match self.risk.check_order(&req, mid, &self.portfolio) {
+                    RiskDecision::Approved => match self.sim.submit_order(req, view.sim_time_ns) {
+                        Ok(_) => self.orders_submitted += 1,
+                        Err(_) => self.submission_errors += 1,
+                    },
+                    RiskDecision::Rejected { .. } => {
+                        self.risk_rejected_orders += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Runs a deterministic end-to-end backtest over `events`.
+pub fn run_backtest<S: Strategy>(
+    events: &[MarketEvent],
+    cfg: &BacktestConfig,
+    strategy: &mut S,
+) -> Result<BacktestOutcome, BacktestError> {
+    let engine = ReplayEngine::new(ReplayConfig {
+        symbol: cfg.symbol.clone(),
+        depth: cfg.book_depth,
+        strict_book_validation: cfg.strict_book_validation,
+    })
+    .map_err(|e| BacktestError::Replay(e.to_string()))?;
+
+    let mut driver = BacktestDriver {
+        strategy,
+        sim: ExecutionSimulator::new(cfg.execution.clone()),
+        risk: RiskManager::new(cfg.risk.clone()),
+        portfolio: Portfolio::new(cfg.portfolio.clone())?,
+        orders_submitted: 0,
+        risk_rejected_orders: 0,
+        submission_errors: 0,
+        rejected_fills: 0,
+    };
+
+    let replay_stats = engine.replay(events, &mut driver).map_err(|e| match e {
+        ReplayError::Handler { source, .. } => BacktestError::Portfolio(source),
+        other => BacktestError::Replay(other.to_string()),
+    })?;
+
+    let is_synthetic_data = replay_stats.synthetic_events > 0;
+    let data_source_notice = match (replay_stats.observed_events, replay_stats.synthetic_events) {
+        (0, s) if s > 0 => "SYNTHETIC OFFLINE FIXTURE — NOT REAL MARKET DATA".to_string(),
+        (o, 0) if o > 0 => {
+            "OBSERVED: Kraken Spot public WebSocket v2 (simulated fills)".to_string()
+        }
+        _ => "MIXED OR EMPTY EVENT STREAM".to_string(),
+    };
+
+    let metrics = compute_metrics(&driver.portfolio);
+    let monte_carlo = cfg
+        .monte_carlo
+        .as_ref()
+        .and_then(|mc| run_seeded_monte_carlo(driver.portfolio.equity_curve(), mc));
+
+    let report = BacktestReport {
+        strategy_name: driver.strategy.name().to_string(),
+        symbol: cfg.symbol.clone(),
+        is_synthetic_data,
+        data_source_notice,
+        config: cfg.clone(),
+        replay_stats,
+        execution_summary: ExecutionSummary {
+            fill_origin: "simulated_model".to_string(),
+            queue_assumption: QueueAssumption::ConservativeBackOfQueue,
+            orders_submitted: driver.orders_submitted,
+            risk_rejected_orders: driver.risk_rejected_orders,
+            submission_errors: driver.submission_errors,
+            rejected_fills: driver.rejected_fills,
+            total_fills: driver.sim.total_fills(),
+            partial_fills: driver.sim.partial_fills(),
+            maker_fills: driver.sim.maker_fills(),
+            taker_fills: driver.sim.taker_fills(),
+            open_orders_at_end: driver.sim.open_orders().len(),
+            canceled_unfilled_qty: driver.sim.canceled_unfilled_qty(),
+        },
+        metrics,
+        monte_carlo,
+        fills: driver.portfolio.fills().to_vec(),
+    };
+
+    Ok(BacktestOutcome {
+        report,
+        equity_curve: driver.portfolio.equity_curve().to_vec(),
+    })
+}
+
+/// Formats an equity curve slice as CSV with explicit synthetic data labeling.
+pub fn equity_curve_to_csv(curve: &[EquityPoint], is_synthetic: bool) -> String {
+    let mut out = String::from(
+        "timestamp_ns,mark_price,cash_usd,position_qty,gross_exposure_usd,equity_usd,gross_realized_pnl_usd,unrealized_pnl_usd,fees_paid_usd,drawdown_abs_usd,drawdown_pct,source_is_synthetic\n",
+    );
+    for p in curve {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            p.timestamp_ns,
+            p.mark_price,
+            p.cash_usd,
+            p.position_qty,
+            p.gross_exposure_usd,
+            p.equity_usd,
+            p.gross_realized_pnl_usd,
+            p.unrealized_pnl_usd,
+            p.fees_paid_usd,
+            p.drawdown_abs_usd,
+            p.drawdown_pct,
+            is_synthetic,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use quantforge_market_data::{SyntheticFixtureConfig, generate_synthetic_btcusd_events};
+
+    #[test]
+    fn deterministic_replay_produces_identical_json_and_equity_curve() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            seed: 42,
+            steps: 250,
+            ..Default::default()
+        });
+        let cfg = BacktestConfig::default();
+
+        let mut s1 = MovingAverageCrossoverStrategy::default();
+        let out1 = run_backtest(&events, &cfg, &mut s1).unwrap();
+        let mut s2 = MovingAverageCrossoverStrategy::default();
+        let out2 = run_backtest(&events, &cfg, &mut s2).unwrap();
+
+        let j1 = serde_json::to_string(&out1.report).unwrap();
+        let j2 = serde_json::to_string(&out2.report).unwrap();
+        assert_eq!(j1, j2);
+        assert_eq!(out1.equity_curve, out2.equity_curve);
+        assert!(out1.report.is_synthetic_data);
+        assert_eq!(out1.report.execution_summary.fill_origin, "simulated_model");
+    }
+
+    #[test]
+    fn buy_and_hold_executes_and_respects_fees() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            seed: 7,
+            steps: 100,
+            ..Default::default()
+        });
+        let cfg = BacktestConfig::default();
+        let mut strat = BuyAndHoldStrategy::default();
+        let out = run_backtest(&events, &cfg, &mut strat).unwrap();
+        assert_eq!(out.report.execution_summary.orders_submitted, 1);
+        assert!(out.report.execution_summary.total_fills >= 1);
+        assert!(out.report.metrics.total_fees_paid_usd > Decimal::ZERO);
+    }
+
+    proptest! {
+        #[test]
+        fn prop_deterministic_replay_across_arbitrary_seeds(seed in 0u64..10_000u64) {
+            let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+                seed,
+                steps: 60,
+                ..Default::default()
+            });
+            let cfg = BacktestConfig::default();
+            let mut a = BuyAndHoldStrategy::default();
+            let mut b = BuyAndHoldStrategy::default();
+            let ra = run_backtest(&events, &cfg, &mut a).unwrap();
+            let rb = run_backtest(&events, &cfg, &mut b).unwrap();
+            prop_assert_eq!(ra.report, rb.report);
+            prop_assert_eq!(ra.equity_curve, rb.equity_curve);
+        }
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "quantforge-python-bindings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "quantforge_python_bindings"
+crate-type = ["rlib"]

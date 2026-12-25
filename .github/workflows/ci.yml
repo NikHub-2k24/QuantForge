@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  check:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests (includes property-based tests)
+        run: cargo test --workspace
+
+      - name: Build CLI and run offline smoke replay
+        shell: bash
+        run: |
+          cargo build --bin quantforge
+          BIN="target/debug/quantforge"
+          if [ -f "target/debug/quantforge.exe" ]; then
+            BIN="target/debug/quantforge.exe"
+          fi
+          TMP_DIR="${RUNNER_TEMP}/quantforge-smoke"
+          mkdir -p "$TMP_DIR"
+          "$BIN" generate-fixture --output "$TMP_DIR/synthetic.jsonl" --seed 42 --steps 120
+          "$BIN" inspect --input "$TMP_DIR/synthetic.jsonl" --strict
+          "$BIN" replay --input "$TMP_DIR/synthetic.jsonl" --strategy ma-cross --output-dir "$TMP_DIR/reports" --verify-determinism
+          test -f "$TMP_DIR/reports/ma-crossover_report.json"
+          test -f "$TMP_DIR/reports/ma-crossover_equity_curve.csv"
