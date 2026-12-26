@@ -6,5 +6,6 @@
 4. **Research SDK** — [Complete](PROGRESS.md#milestone-4-validation). PyO3 bindings, NumPy and Polars workflows, configurable momentum, mean reversion and market making, chronological train/test evaluation, walk-forward orchestration and dependence-aware Monte Carlo.
 5. **Service and dashboard** — [Complete](PROGRESS.md#milestone-5-validation). Axum and Next.js research workflows for market visualization, replay, configuration, costs, equity, drawdown, risk, comparisons and exports.
 6. **Release preparation** — [Complete](PROGRESS.md#milestone-6-validation). Benchmarks, dependency checks, deployment, rollback and source packaging are documented. Public distribution remains a separate decision.
+7. **Real market data integration** — [Complete](PROGRESS.md#milestone-7-validation). Recorded Kraken history, public live markets and explicit synthetic tests share the private dashboard.
 
 Validate each milestone before starting the next. No real-money trading is in scope.

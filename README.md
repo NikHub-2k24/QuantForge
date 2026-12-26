@@ -164,15 +164,30 @@ See [research assumptions](ARCHITECTURE.md#python-research-and-evaluation) for f
 
 ## Research dashboard
 
-Use two cloud terminals at the repository root. Start the loopback Axum service in one.
+**Historical Recorded Data** opens by default. The largest verified BTC/USD recording is preferred, followed by other observed instruments. Select the market, recording and inclusive UTC receipt-time range, then use **Apply range**. The dashboard starts a simulated MA crossover over that selection. The replay cursor changes only the visible market history. The full selected range is used for each backtest. Compare runs using Inspect and export before switching ranges, recordings or modes. Only the latest eight results for a selection remain in browser memory.
+
+**Live Market Data** streams public Kraken depth and recent trades for BTC/USD, ETH/USD and SOL/USD. The status shows connection, resynchronization, staleness or disabled access. Live mode neither sends orders nor runs a strategy. **Synthetic Test Data** explicitly selects the bundled fixture. A missing, corrupt or unsupported recording never selects synthetic data automatically.
+
+### Add real data
+
+Recordings are private cloud files excluded from Git. A fresh checkout will have no historical data until recordings are added. Use the locked release CLI and choose a new output name for each capture. This example records BTC/USD. Substitute ETH/USD or SOL/USD and a distinct file name as needed.
 
 ```bash
-cargo run --locked -p quantforge-api
+cargo build --release --locked
+mkdir -p data/recordings
+target/release/quantforge record --symbol BTC/USD --depth 10 --duration-secs 1830 --output data/btc-session.jsonl
+target/release/quantforge pack --input data/btc-session.jsonl --output data/recordings/btc-session
 ```
 
-For optional public Kraken depth, prefix that command with `QF_LIVE=1`. To replace the synthetic replay, append `-- path/to/recording.jsonl` or a Parquet path. Use verified BTC/USD depth-10 recordings of up to 10,000 events. Restart and reload to change recordings.
+Restart the API after adding files. It scans direct children of `data/recordings/` for verified JSONL with adjacent SHA-256 files or immutable Parquet directories with manifests. It also recognizes the previous `data/audit1830.jsonl` if its BTC-audit directory is absent. Passing one or more file or directory paths as arguments replaces discovery. Logs explain rejected sources. The synthetic fixture is always offered separately when valid.
 
-In the second terminal use Node 24.
+### Private cloud startup
+
+Run these commands from the repository root in separate cloud terminals. Set `QF_LIVE=0` to disable public connections. No account or private key is needed.
+
+```bash
+target/release/quantforge-api
+```
 
 ```bash
 cd dashboard
@@ -181,6 +196,11 @@ npm run build
 npm start
 ```
 
-The workspace runs at `http://127.0.0.1:3000/`. With the default fixture, run `node dashboard/smoke.mjs` from the repository root while both services run. Keep both ports private. There is no authentication.
+Use Node 24. The dashboard proxies requests on port 3000 to the API on loopback port 8787. Use only private access. Run `node dashboard/smoke.mjs` from the root with both services running. It explicitly requests the fixture and additionally checks discovered history, absent real-data handling and live status delivery.
 
-Replay advances by event at approximately 20 events per second. Candles show the most recent 100 populated UTC buckets of trade prices. Switching the order book to Kraken live changes only that panel. Each simulation uses the full recording, including when playback is paused. Compare MA crossover and buy-and-hold by changing inputs and running again. Inspect restores a run's parameters. Export the selected report and curve before reloading or exceeding eight runs. Missing risk ratios display a dash.
+### Interpretation and limits
+
+- Candles use the last 100 populated exchange-time buckets from prints received so far. No empty candle is invented. Trade timestamps within a millisecond retain receipt order. Depth never interpolates. Replay speed is approximate and depends on request latency.
+- Initial allocation is 50% for BTC, 2% for ETH and 0.1% for SOL to accommodate the existing five-unit risk limit with $100,000 simulated capital. Orders can still be rejected. The dashboard uses the generic execution model with configurable fees, latency and slippage. The BTC-only CLI venue profile is not applied to other assets.
+- Equity and drawdown use every engine mark. The plot keeps extrema and original index positions for large runs. JSON export preserves the full curve, fills, parameters, dataset digest and window. Missing risk ratios display a dash. Short captures cannot substantiate long-term performance.
+- The startup budget is 200,000 events across all loaded datasets including the fixture. Larger workloads belong in the CLI or Python SDK. Live mode displays up to 500 recent trades since synchronization and does not archive them automatically. Use the recorder and pack command for durable history.

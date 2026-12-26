@@ -8,6 +8,6 @@
 - Explore market replay, simulated fills, equity and costs in a private Next.js workspace backed by Axum.
 - Serialize replay frames incrementally, preserve fixture bytes across platforms and include the MIT license in source and Python packages.
 
-The dashboard accepts at most 10,000 BTC/USD events at depth 10. It offers two native strategies. Execution assumptions still need empirical calibration. Live depth uses the public feed only. The project has no order-routing integration.
+The dashboard loads up to 200,000 events across verified depth-10 BTC/USD, ETH/USD and SOL/USD datasets. Historical replay defaults to recorded data. Synthetic fixtures require explicit selection. It offers two native strategies. Execution assumptions still need empirical calibration. Live depth uses the public feed only. The project has no order-routing integration.
 
 See [release instructions](RELEASE.md) and [measurement details](PROGRESS.md#milestone-6-validation).

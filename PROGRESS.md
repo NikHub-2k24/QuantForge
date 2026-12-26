@@ -2,7 +2,7 @@
 
 See the [pre-release audit](AUDIT.md) for corrected defects and remaining release gates.
 
-**Milestones 1–6 are functionally complete.** See [Milestone 6 validation](#milestone-6-validation) and [release instructions](RELEASE.md).
+**Milestones 1–7 are functionally complete.** See [real-data validation](#milestone-7-validation) and [release instructions](RELEASE.md).
 
 ## Milestone 1 recovery
 
@@ -171,3 +171,23 @@ cargo bench --locked -p quantforge-backtester --bench replay_bench -- --sample-s
 ```
 
 [Hosted checks on 1b9b99f](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51962750220) covered Linux and Windows workspace tests, offline replay, storage and wheel tests. The release job passed Rust, Python and npm audits and the Next.js production smoke test.
+
+## Milestone 7 validation
+
+The [private dashboard](README.md#research-dashboard) now starts on verified recorded data. The previous audit describes the earlier 10,000-event API. The new startup budget is 200,000 events total. The live mode is for observation only. Backtests use immutable recordings or the explicitly selected synthetic fixture.
+
+| Market | Observed events | Trades | Capture | Digest prefix |
+| --- | ---: | ---: | ---: | --- |
+| BTC/USD | 66,831 | 2,519 | Original 1,830 s session | 3f9777f409e5 |
+| ETH/USD | 5,585 | 40 | New 180 s session | 6aa098cfa65c |
+| SOL/USD | 4,656 | 46 | New 180 s session | 7b2bc2a4554e |
+
+The BTC digest matched the pre-release audit. Both fresh recordings finished without parse errors, checksum failures, invalidations or reconnects. All three were packed into data/recordings and loaded from Parquet. No capture or market dataset was added to Git.
+
+The cloud release passed formatting, strict all-feature Clippy, 55 Rust tests, six Python integrations, the production Next.js build and HTTP smoke tests. Chromium verified the real default, replay, range selection, mode changes, pair-specific exports, connected public feeds and 390 px layout. Compression initially delayed live messages. The smoke test now checks the first streamed status through Next.js with compression negotiation.
+
+For each pair, a separate installed Python SDK replay read the original JSONL while the dashboard API used Parquet. The test started one quarter into each capture and ended 12 seconds before its last receipt, using MA 5/16, zero cooldown, zero latency, 26 bp taker fee and dashboard allocation defaults. Exact fills, curves and metrics matched across 51,627 BTC, 4,516 ETH and 3,507 SOL marks. Synthetic tests cover suffix isolation and missing real sources. These comparisons verify consistency, not profitability or empirical queue accuracy.
+
+Resume with the README commands. The catalog is rebuilt on startup. New cloud environments require their own recorded data. The service does not download missing history or replace it with a fixture.
+
+[Hosted checks at 2f14ffc](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/52002658720) passed on Ubuntu and Windows, including the release job.
