@@ -131,3 +131,5 @@ No raw recordings or build products are committed. Keep the digest and manifest 
 ## Milestone 4 in progress
 
 Added an optional PyO3 stable ABI binding, fallible strategy callbacks and cold-start evaluation after a book-only prefix. Native extension type checking passed. SDK integration and research checks pending.
+
+Development wheel smoke tests exercised both native strategies and the new Python momentum, mean reversion and long-only market-making strategies. Added Polars/NumPy result access, rolling train-only selection and seeded circular block bootstrap. Release parity and leakage tests pending.
