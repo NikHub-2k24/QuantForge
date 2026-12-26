@@ -10,6 +10,10 @@
 use quantforge_market_data::{ConnectionState, EventPayload, MarketEvent, TradeData};
 use quantforge_orderbook::{OrderBook, OrderBookError};
 use serde::{Deserialize, Serialize};
+use std::{
+    borrow::Borrow,
+    time::{Duration, Instant},
+};
 use thiserror::Error;
 
 /// Immutable point-in-time market view exposed to handlers during replay.
@@ -75,6 +79,8 @@ impl Default for ReplayConfig {
 /// Errors produced by [`ReplayEngine`].
 #[derive(Debug, Error)]
 pub enum ReplayError<H = String> {
+    #[error("invalid replay input: {0}")]
+    Input(String),
     #[error("non-monotonic event sequence: prev={prev}, got={got}")]
     NonMonotonicSequence { prev: u64, got: u64 },
     #[error("order book error at seq {seq}: {source}")]
@@ -108,13 +114,37 @@ impl ReplayEngine {
         events: &[MarketEvent],
         handler: &mut H,
     ) -> Result<ReplayStats, ReplayError<H::Error>> {
+        self.replay_stream(
+            events.iter().map(Ok::<_, std::convert::Infallible>),
+            handler,
+            0,
+        )
+    }
+
+    /// Speed is a wall-clock multiplier. Zero runs as fast as possible.
+    pub fn replay_stream<H: EventHandler, T: Borrow<MarketEvent>, E: std::fmt::Display>(
+        &self,
+        events: impl IntoIterator<Item = Result<T, E>>,
+        handler: &mut H,
+        speed: u32,
+    ) -> Result<ReplayStats, ReplayError<H::Error>> {
+        let start = Instant::now();
         let mut book = OrderBook::new(&self.cfg.symbol, self.cfg.depth)?;
         let mut stats = ReplayStats::default();
         let mut prev_seq: Option<u64> = None;
         let mut prev_exchange_ts: Option<i64> = None;
         let mut last_trade: Option<TradeData> = None;
 
-        for event in events {
+        for item in events {
+            let item = item.map_err(|e| ReplayError::Input(e.to_string()))?;
+            let event = item.borrow();
+            if event.symbol != self.cfg.symbol {
+                return Err(ReplayError::Input(format!(
+                    "unexpected symbol at seq {}",
+                    event.seq
+                )));
+            }
+            let strict = self.cfg.strict_book_validation;
             if let Some(p) = prev_seq
                 && event.seq <= p
             {
@@ -123,7 +153,38 @@ impl ReplayEngine {
                     got: event.seq,
                 });
             }
+            if strict && event.seq != prev_seq.unwrap_or(0) + 1 {
+                return Err(ReplayError::Input(format!("sequence gap at {}", event.seq)));
+            }
             prev_seq = Some(event.seq);
+            match &event.payload {
+                EventPayload::BookSnapshot { depth, .. } if *depth != self.cfg.depth => {
+                    return Err(ReplayError::Input(format!(
+                        "snapshot depth {depth} differs from configured depth {}",
+                        self.cfg.depth
+                    )));
+                }
+                EventPayload::BookSnapshot { checksum: None, .. }
+                | EventPayload::BookUpdate { checksum: None, .. } => {
+                    return Err(ReplayError::Input(format!(
+                        "missing CRC32 at seq {}",
+                        event.seq
+                    )));
+                }
+                EventPayload::BookUpdate { .. } if strict && !book.is_synchronized() => {
+                    return Err(ReplayError::Input(format!(
+                        "update without snapshot at seq {}",
+                        event.seq
+                    )));
+                }
+                EventPayload::Trade(t) if t.price <= 0.into() || t.qty <= 0.into() => {
+                    return Err(ReplayError::Input(format!(
+                        "invalid trade at seq {}",
+                        event.seq
+                    )));
+                }
+                _ => {}
+            }
 
             if let Some(ex_ts) = event.exchange_ts_ns {
                 if let Some(prev_ts) = prev_exchange_ts
@@ -134,7 +195,18 @@ impl ReplayEngine {
                 prev_exchange_ts = Some(ex_ts);
             }
 
-            let sim_time_ns = event.sim_timestamp_ns();
+            // Receipt order determines when information becomes available.
+            let sim_time_ns = event
+                .local_receipt_ts_ns
+                .max(stats.last_sim_time_ns.unwrap_or(i64::MIN));
+            if speed > 0
+                && let Some(first) = stats.first_sim_time_ns
+            {
+                let target = Duration::from_nanos(sim_time_ns.abs_diff(first) / u64::from(speed));
+                if let Some(delay) = target.checked_sub(start.elapsed()) {
+                    std::thread::sleep(delay);
+                }
+            }
             if stats.first_sim_time_ns.is_none() {
                 stats.first_sim_time_ns = Some(sim_time_ns);
             }
@@ -146,7 +218,7 @@ impl ReplayEngine {
                 stats.observed_events += 1;
             }
 
-            if event.symbol == self.cfg.symbol {
+            {
                 match &event.payload {
                     EventPayload::BookSnapshot {
                         bids,
@@ -219,6 +291,9 @@ impl ReplayEngine {
                 }
             }
 
+            if !book.is_synchronized() {
+                last_trade = None;
+            }
             let view = MarketView {
                 seq: event.seq,
                 sim_time_ns,
@@ -235,6 +310,9 @@ impl ReplayEngine {
                 })?;
         }
 
+        if self.cfg.strict_book_validation && stats.book_snapshots == 0 {
+            return Err(ReplayError::Input("no verified snapshot".into()));
+        }
         Ok(stats)
     }
 }
@@ -289,6 +367,31 @@ mod tests {
         // At least one callback saw None (corrupted book blocked reads), then recovered.
         assert!(rec.mids.iter().any(|(_, m)| m.is_none()));
         assert!(rec.mids.last().unwrap().1.is_some());
+    }
+
+    #[test]
+    fn strict_replay_rejects_gaps_and_missing_crc_and_clamps_receipt_time() {
+        let mut events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 1,
+            ..Default::default()
+        });
+        events.truncate(2);
+        let engine = ReplayEngine::new(ReplayConfig {
+            strict_book_validation: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut rec = MidRecorder { mids: vec![] };
+        events[1].local_receipt_ts_ns = 0;
+        let stats = engine.replay(&events, &mut rec).unwrap();
+        assert_eq!(stats.first_sim_time_ns, stats.last_sim_time_ns);
+        events[1].seq += 1;
+        assert!(engine.replay(&events, &mut rec).is_err());
+        events[1].seq -= 1;
+        if let EventPayload::BookUpdate { checksum, .. } = &mut events[1].payload {
+            *checksum = None;
+        }
+        assert!(engine.replay(&events, &mut rec).is_err());
     }
 
     mod prop_tests {

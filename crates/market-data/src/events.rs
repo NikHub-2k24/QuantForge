@@ -113,7 +113,7 @@ pub struct MarketEvent {
 }
 
 impl MarketEvent {
-    /// Primary timestamp used for simulation time progression (prefers exchange timestamp
+    /// Source timestamp for diagnostics (prefers exchange timestamp
     /// when available, otherwise falls back to local receipt timestamp).
     pub fn sim_timestamp_ns(&self) -> i64 {
         self.exchange_ts_ns.unwrap_or(self.local_receipt_ts_ns)

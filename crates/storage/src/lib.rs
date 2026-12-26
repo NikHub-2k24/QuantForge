@@ -3,7 +3,7 @@
 //! Milestone 1 persists canonical events as versioned JSONL (`schema_version: 1`)
 //! preserving exact decimal string encodings and provenance tags, paired with a
 //! `.sha256` sidecar digest. Apache Parquet and DuckDB analytical adapters are
-//! planned for Milestone 2.
+//! planned for Milestone 3.
 
 use chrono::Utc;
 use quantforge_market_data::{EventSource, MarketEvent};
@@ -43,6 +43,10 @@ impl EventLogHeader {
 /// Errors produced when writing or reading persisted event logs.
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("invalid header or inconsistent symbol/source at line {0}")]
+    Metadata(usize),
+    #[error("event stream has not reached verified EOF")]
+    Incomplete,
     #[error("I/O error on {path}: {source}")]
     Io {
         path: PathBuf,
@@ -184,83 +188,149 @@ pub fn read_events_jsonl(
     path: impl AsRef<Path>,
     verify_sha256: bool,
 ) -> Result<(EventLogHeader, Vec<MarketEvent>, String), StorageError> {
-    let path = path.as_ref().to_path_buf();
-    let file = File::open(&path).map_err(|source| StorageError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let mut reader = BufReader::new(file);
-    let mut hasher = Sha256::new();
-    let mut line = String::new();
+    let mut reader = EventReader::open(path, verify_sha256)?;
+    let events = reader.by_ref().collect::<Result<Vec<_>, _>>()?;
+    let digest = reader.digest()?.to_owned();
+    Ok((reader.header, events, digest))
+}
 
-    // Header line
-    let read = reader
-        .read_line(&mut line)
-        .map_err(|source| StorageError::Io {
+/// One-record-at-a-time reader. Exhaust the iterator before trusting results.
+pub struct EventReader {
+    header: EventLogHeader,
+    path: PathBuf,
+    reader: BufReader<File>,
+    hasher: Sha256,
+    line: String,
+    line_no: usize,
+    verify_sha256: bool,
+    done: bool,
+    digest: Option<String>,
+}
+
+impl EventReader {
+    pub fn header(&self) -> &EventLogHeader {
+        &self.header
+    }
+    pub fn digest(&self) -> Result<&str, StorageError> {
+        self.digest.as_deref().ok_or(StorageError::Incomplete)
+    }
+    pub fn open(path: impl AsRef<Path>, verify_sha256: bool) -> Result<Self, StorageError> {
+        let path = path.as_ref().to_path_buf();
+        let file = File::open(&path).map_err(|source| StorageError::Io {
             path: path.clone(),
             source,
         })?;
-    if read == 0 {
-        return Err(StorageError::MissingHeader);
-    }
-    hasher.update(line.as_bytes());
-    let header: EventLogHeader =
-        serde_json::from_str(&line).map_err(|source| StorageError::Json { line: 1, source })?;
-    if header.schema_version != EVENT_LOG_SCHEMA_VERSION {
-        return Err(StorageError::UnsupportedSchemaVersion(
-            header.schema_version,
-        ));
-    }
+        let mut reader = BufReader::new(file);
+        let mut hasher = Sha256::new();
+        let mut line = String::new();
 
-    let mut events = Vec::new();
-    let mut line_no = 1usize;
-    loop {
-        line.clear();
-        let n = reader
+        // Header line
+        let read = reader
             .read_line(&mut line)
             .map_err(|source| StorageError::Io {
                 path: path.clone(),
                 source,
             })?;
-        if n == 0 {
-            break;
+        if read == 0 {
+            return Err(StorageError::MissingHeader);
         }
-        line_no += 1;
         hasher.update(line.as_bytes());
-        if line.trim().is_empty() {
-            continue;
+        let header: EventLogHeader =
+            serde_json::from_str(&line).map_err(|source| StorageError::Json { line: 1, source })?;
+        if header.schema_version != EVENT_LOG_SCHEMA_VERSION {
+            return Err(StorageError::UnsupportedSchemaVersion(
+                header.schema_version,
+            ));
         }
-        let ev: MarketEvent = serde_json::from_str(&line).map_err(|source| StorageError::Json {
-            line: line_no,
-            source,
-        })?;
-        events.push(ev);
-    }
 
-    let computed = format!("{:x}", hasher.finalize());
-    if verify_sha256 {
-        let sidecar = sha256_sidecar_path(&path);
-        if sidecar.exists() {
-            let content = fs::read_to_string(&sidecar).map_err(|source| StorageError::Io {
+        if header.record_type != "header"
+            || header.symbol.is_empty()
+            || header.is_synthetic != header.source.is_synthetic()
+        {
+            return Err(StorageError::Metadata(1));
+        }
+        Ok(Self {
+            header,
+            path,
+            reader,
+            hasher,
+            line,
+            line_no: 1,
+            verify_sha256,
+            done: false,
+            digest: None,
+        })
+    }
+    fn read_next(&mut self) -> Result<Option<MarketEvent>, StorageError> {
+        loop {
+            self.line.clear();
+            let n = self
+                .reader
+                .read_line(&mut self.line)
+                .map_err(|source| StorageError::Io {
+                    path: self.path.clone(),
+                    source,
+                })?;
+            if n == 0 {
+                break;
+            }
+            self.line_no += 1;
+            self.hasher.update(self.line.as_bytes());
+            if self.line.trim().is_empty() {
+                continue;
+            }
+            let ev: MarketEvent =
+                serde_json::from_str(&self.line).map_err(|source| StorageError::Json {
+                    line: self.line_no,
+                    source,
+                })?;
+            if ev.source != self.header.source || ev.symbol != self.header.symbol {
+                return Err(StorageError::Metadata(self.line_no));
+            }
+            return Ok(Some(ev));
+        }
+        let path = self.path.clone();
+        let computed = format!("{:x}", self.hasher.clone().finalize());
+        if self.verify_sha256 {
+            let sidecar = sha256_sidecar_path(&path);
+            if sidecar.try_exists().map_err(|source| StorageError::Io {
                 path: sidecar.clone(),
                 source,
-            })?;
-            let expected = content
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
-            if expected != computed {
-                return Err(StorageError::ChecksumMismatch {
-                    path,
-                    expected,
-                    computed,
-                });
+            })? {
+                let content = fs::read_to_string(&sidecar).map_err(|source| StorageError::Io {
+                    path: sidecar.clone(),
+                    source,
+                })?;
+                let expected = content
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_lowercase();
+                if expected != computed {
+                    return Err(StorageError::ChecksumMismatch {
+                        path,
+                        expected,
+                        computed,
+                    });
+                }
             }
         }
-    }
 
-    Ok((header, events, computed))
+        self.digest = Some(computed);
+        Ok(None)
+    }
+}
+
+impl Iterator for EventReader {
+    type Item = Result<MarketEvent, StorageError>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let result = self.read_next().transpose();
+        self.done = !matches!(result, Some(Ok(_)));
+        result
+    }
 }
 
 /// Computes the `.sha256` sidecar path for a given event log file.

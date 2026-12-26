@@ -349,6 +349,25 @@ pub fn run_backtest<S: Strategy>(
     cfg: &BacktestConfig,
     strategy: &mut S,
 ) -> Result<BacktestOutcome, BacktestError> {
+    run_backtest_stream(
+        events.iter().map(Ok::<_, std::convert::Infallible>),
+        cfg,
+        strategy,
+        0,
+    )
+}
+
+/// Stream inputs while retaining fills and equity observations for the report.
+pub fn run_backtest_stream<
+    S: Strategy,
+    T: std::borrow::Borrow<MarketEvent>,
+    E: std::fmt::Display,
+>(
+    events: impl IntoIterator<Item = Result<T, E>>,
+    cfg: &BacktestConfig,
+    strategy: &mut S,
+    speed: u32,
+) -> Result<BacktestOutcome, BacktestError> {
     let engine = ReplayEngine::new(ReplayConfig {
         symbol: cfg.symbol.clone(),
         depth: cfg.book_depth,
@@ -367,10 +386,12 @@ pub fn run_backtest<S: Strategy>(
         rejected_fills: 0,
     };
 
-    let replay_stats = engine.replay(events, &mut driver).map_err(|e| match e {
-        ReplayError::Handler { source, .. } => BacktestError::Portfolio(source),
-        other => BacktestError::Replay(other.to_string()),
-    })?;
+    let replay_stats = engine
+        .replay_stream(events, &mut driver, speed)
+        .map_err(|e| match e {
+            ReplayError::Handler { source, .. } => BacktestError::Portfolio(source),
+            other => BacktestError::Replay(other.to_string()),
+        })?;
 
     let is_synthetic_data = replay_stats.synthetic_events > 0;
     let data_source_notice = match (replay_stats.observed_events, replay_stats.synthetic_events) {

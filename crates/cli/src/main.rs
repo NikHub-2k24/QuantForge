@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use quantforge_backtester::{
     BacktestConfig, BuyAndHoldStrategy, MovingAverageCrossoverStrategy, equity_curve_to_csv,
-    run_backtest,
+    run_backtest_stream,
 };
 use quantforge_event_engine::{EventHandler, MarketView, ReplayConfig, ReplayEngine};
 use quantforge_market_data::{
@@ -10,7 +10,7 @@ use quantforge_market_data::{
     generate_synthetic_btcusd_events,
 };
 use quantforge_storage::{
-    EventWriter, read_events_jsonl, write_events_jsonl, write_json_file, write_text_file,
+    EventReader, EventWriter, write_events_jsonl, write_json_file, write_text_file,
 };
 use rust_decimal::Decimal;
 use std::path::PathBuf;
@@ -91,6 +91,9 @@ enum Commands {
         taker_fee_bps: Decimal,
         #[arg(long, default_value_t = true)]
         verify_determinism: bool,
+        /// Wall-clock multiplier (0 = unpaced, 1 = real time).
+        #[arg(long, default_value_t = 0)]
+        speed: u32,
     },
 }
 
@@ -183,14 +186,16 @@ async fn main() -> Result<()> {
             depth,
             strict,
         } => {
-            let (header, events, sha256) = read_events_jsonl(&input, true)?;
+            let mut events = EventReader::open(&input, true)?;
+            let header = events.header().clone();
             let engine = ReplayEngine::new(ReplayConfig {
                 symbol: header.symbol.clone(),
                 depth,
                 strict_book_validation: strict,
             })?;
             let mut h = NoopHandler;
-            let stats = engine.replay(&events, &mut h)?;
+            let stats = engine.replay_stream(&mut events, &mut h, 0)?;
+            let sha256 = events.digest()?;
             println!("File:        {}", input.display());
             println!("SHA-256:     {sha256} (verified if sidecar present)");
             println!(
@@ -220,43 +225,51 @@ async fn main() -> Result<()> {
             maker_fee_bps,
             taker_fee_bps,
             verify_determinism,
+            speed,
         } => {
-            let (header, events, sha256) = read_events_jsonl(&input, true)?;
+            let mut events = EventReader::open(&input, true)?;
+            let header = events.header().clone();
             let mut cfg = BacktestConfig {
                 symbol: header.symbol.clone(),
                 book_depth: depth,
-                strict_book_validation: false,
+                strict_book_validation: true,
                 ..Default::default()
             };
             cfg.portfolio.initial_cash_usd = initial_cash;
-            cfg.execution.latency_ns = latency_ms * 1_000_000;
+            if latency_ms < 0 || maker_fee_bps < Decimal::ZERO || taker_fee_bps < Decimal::ZERO {
+                bail!("latency and fees must be nonnegative");
+            }
+            cfg.execution.latency_ns = latency_ms
+                .checked_mul(1_000_000)
+                .context("latency too large")?;
             cfg.execution.maker_fee_bps = maker_fee_bps;
             cfg.execution.taker_fee_bps = taker_fee_bps;
 
-            let outcome = match strategy {
+            let run = |reader: &mut EventReader, pace| match strategy {
                 StrategyArg::BuyAndHold => {
-                    let mut s = BuyAndHoldStrategy::default();
-                    run_backtest(&events, &cfg, &mut s)?
+                    run_backtest_stream(reader, &cfg, &mut BuyAndHoldStrategy::default(), pace)
                 }
-                StrategyArg::MaCross => {
-                    let mut s = MovingAverageCrossoverStrategy::default();
-                    run_backtest(&events, &cfg, &mut s)?
-                }
+                StrategyArg::MaCross => run_backtest_stream(
+                    reader,
+                    &cfg,
+                    &mut MovingAverageCrossoverStrategy::default(),
+                    pace,
+                ),
             };
-
+            let outcome = run(&mut events, speed)?;
+            let sha256 = events.digest()?;
+            let csv = equity_curve_to_csv(&outcome.equity_curve, outcome.report.is_synthetic_data);
             if verify_determinism {
-                let second = match strategy {
-                    StrategyArg::BuyAndHold => {
-                        let mut s = BuyAndHoldStrategy::default();
-                        run_backtest(&events, &cfg, &mut s)?
-                    }
-                    StrategyArg::MaCross => {
-                        let mut s = MovingAverageCrossoverStrategy::default();
-                        run_backtest(&events, &cfg, &mut s)?
-                    }
-                };
-                if serde_json::to_string(&outcome.report)? != serde_json::to_string(&second.report)?
-                    || outcome.equity_curve != second.equity_curve
+                let mut repeat = EventReader::open(&input, true)?;
+                let second = run(&mut repeat, 0)?;
+                if sha256 != repeat.digest()?
+                    || serde_json::to_vec_pretty(&outcome.report)?
+                        != serde_json::to_vec_pretty(&second.report)?
+                    || csv
+                        != equity_curve_to_csv(
+                            &second.equity_curve,
+                            second.report.is_synthetic_data,
+                        )
                 {
                     bail!("determinism verification FAILED: repeated replay diverged");
                 }
@@ -267,7 +280,7 @@ async fn main() -> Result<()> {
             let equity_path =
                 output_dir.join(format!("{}_equity_curve.csv", outcome.report.strategy_name));
             write_json_file(&report_path, &outcome.report)?;
-            let csv = equity_curve_to_csv(&outcome.equity_curve, outcome.report.is_synthetic_data);
+
             write_text_file(&equity_path, &csv)?;
 
             println!("Data source: {}", outcome.report.data_source_notice);
