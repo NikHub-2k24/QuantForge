@@ -15,7 +15,7 @@ impl Default for ApiStatus {
         Self {
             service: "quantforge-api",
             version: env!("CARGO_PKG_VERSION"),
-            milestone: "milestone-5",
+            milestone: "milestone-7",
             trading_enabled: false,
         }
     }

@@ -1188,6 +1188,7 @@ name = "quantforge-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "quantforge-backtester",
  "quantforge-event-engine",
  "quantforge-market-data",

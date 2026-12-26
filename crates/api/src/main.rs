@@ -1,60 +1,100 @@
+mod live;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
 };
 use quantforge_api::ApiStatus;
 use quantforge_backtester::{
-    BacktestConfig, BuyAndHoldStrategy, MovingAverageCrossoverStrategy, run_backtest,
+    BacktestConfig, BuyAndHoldStrategy, MovingAverageCrossoverStrategy, Strategy, run_after_prefix,
 };
 use quantforge_event_engine::{EventHandler, MarketView, ReplayConfig, ReplayEngine};
-use quantforge_market_data::{
-    EventPayload as P, KrakenRecorder, KrakenRecorderConfig, MarketEvent,
-};
+use quantforge_market_data::{EventPayload as P, MarketEvent};
 use quantforge_orderbook::OrderBook;
 use quantforge_storage::EventReader;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
+    ops::Range,
+    path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::Semaphore;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
-type Live = Option<(Instant, Value)>;
-#[derive(Clone)]
+type Failure = (StatusCode, String);
+const PAIRS: [&str; 3] = ["BTC/USD", "ETH/USD", "SOL/USD"];
+const FIXTURE: &str = "fixtures/synthetic_btcusd.jsonl";
+const JSON: [(axum::http::HeaderName, &str); 1] =
+    [(axum::http::header::CONTENT_TYPE, "application/json")];
+type Body = ([(axum::http::HeaderName, &'static str); 1], Bytes);
+
 struct Research {
-    events: Arc<Vec<MarketEvent>>,
-    replay: Bytes,
-    digest: String,
-    live: watch::Receiver<Live>,
+    datasets: Vec<Dataset>,
+    feeds: live::Feeds,
     slots: Arc<Semaphore>,
 }
+#[derive(Serialize)]
+struct Info {
+    digest: String,
+    symbol: String,
+    synthetic: bool,
+    source: String,
+    count: usize,
+    first: i64,
+    last: i64,
+}
+struct Dataset {
+    info: Info,
+    events: Vec<MarketEvent>,
+    replay: Bytes,
+    offsets: Vec<Range<usize>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    dataset: Option<String>,
+    from: Option<i64>,
+    to: Option<i64>,
+}
 
-fn frame(book: &mut OrderBook, e: &MarketEvent) -> Result<Value, Error> {
-    let ts = e.exchange_ts_ns;
+fn receipt(e: &MarketEvent) -> i64 {
+    e.local_receipt_ts_ns.div_euclid(1_000_000)
+}
 
-    match &e.payload {
-        P::BookSnapshot {
-            bids,
-            asks,
-            checksum,
-            ..
-        } => book.apply_snapshot(bids, asks, *checksum, ts)?,
-        P::BookUpdate {
-            bids,
-            asks,
-            checksum,
-        } => book.apply_update(bids, asks, *checksum, ts)?,
-
-        P::BookInvalidated { .. } | P::ConnectionStatus { .. } => book.reset(),
-        _ => {}
+impl Research {
+    fn dataset(&self, id: Option<&str>) -> Result<&Dataset, Failure> {
+        self.datasets
+            .iter()
+            .find(|d| match id {
+                Some(s) => s == d.info.digest,
+                None => !d.info.synthetic,
+            })
+            .ok_or((
+                StatusCode::NOT_FOUND,
+                "Requested recording unavailable".into(),
+            ))
     }
-    Ok(depth_view(book, e))
+    fn select(&self, q: &Selection) -> Result<(&Dataset, Range<usize>), Failure> {
+        let d = self.dataset(q.dataset.as_deref())?;
+        let start = d
+            .events
+            .partition_point(|e| receipt(e) < q.from.unwrap_or(i64::MIN));
+        let end = d
+            .events
+            .partition_point(|e| receipt(e) <= q.to.unwrap_or(i64::MAX));
+        if start >= end {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "No events in that UTC range".into(),
+            ));
+        }
+        Ok((d, start..end))
+    }
 }
 
 fn depth_view(book: &OrderBook, e: &MarketEvent) -> Value {
@@ -64,56 +104,136 @@ fn depth_view(book: &OrderBook, e: &MarketEvent) -> Value {
     };
     json!({"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":trade,"bids":book.top_bids(8),"asks":book.top_asks(8)})
 }
-
-struct Frames<'a>(&'a mut Vec<u8>);
+struct Frames<'a> {
+    data: &'a mut Vec<u8>,
+    offsets: Vec<Range<usize>>,
+}
 impl EventHandler for Frames<'_> {
     type Error = serde_json::Error;
-    fn on_market_event(&mut self, view: &MarketView<'_>) -> Result<(), Self::Error> {
-        if view.seq > 1 {
-            self.0.push(b',');
+    fn on_market_event(&mut self, v: &MarketView<'_>) -> Result<(), Self::Error> {
+        if !self.offsets.is_empty() {
+            self.data.push(b',');
         }
-        serde_json::to_writer(&mut *self.0, &depth_view(view.orderbook, view.event))
+        let start = self.data.len();
+        serde_json::to_writer(&mut *self.data, &depth_view(v.orderbook, v.event))?;
+        self.offsets.push(start..self.data.len());
+        Ok(())
     }
 }
-
-fn write_frames(events: &[MarketEvent], data: &mut Vec<u8>) -> Result<(), Error> {
+fn write_frames(events: &[MarketEvent], data: &mut Vec<u8>) -> Result<Vec<Range<usize>>, Error> {
+    let mut frames = Frames {
+        data,
+        offsets: Vec::new(),
+    };
+    let symbol = events.first().ok_or("Empty recording")?.symbol.clone();
     ReplayEngine::new(ReplayConfig {
+        symbol,
         strict_book_validation: true,
         ..Default::default()
     })?
-    .replay(events, &mut Frames(data))?;
-    Ok(())
+    .replay(events, &mut frames)?;
+    Ok(frames.offsets)
+}
+fn load(path: &Path, limit: usize) -> Result<Dataset, Error> {
+    let mut reader = EventReader::open_strict(path)?;
+    let header = reader.header().clone();
+    if !PAIRS.contains(&header.symbol.as_str()) {
+        return Err("Unsupported pair".into());
+    }
+    let events = reader
+        .by_ref()
+        .take(limit + 1)
+        .collect::<Result<Vec<_>, _>>()?;
+    if events.is_empty() || events.len() > limit {
+        return Err("Empty or over dashboard event budget".into());
+    }
+    if events
+        .windows(2)
+        .any(|w| w[0].local_receipt_ts_ns > w[1].local_receipt_ts_ns)
+    {
+        return Err("Receipt times regressed".into());
+    }
+    let digest = reader.digest()?.to_owned();
+    let mut data = Vec::new();
+    data.extend_from_slice(br#"{"digest":"#);
+    serde_json::to_writer(&mut data, &digest)?;
+    data.extend_from_slice(br#","frames":["#);
+    let offsets = write_frames(&events, &mut data)?;
+    data.extend_from_slice(br#"],"header":"#);
+    serde_json::to_writer(&mut data, &header)?;
+    data.push(b'}');
+    let info = Info {
+        digest,
+        symbol: header.symbol,
+        synthetic: header.is_synthetic,
+        source: header.source.label().into(),
+        count: events.len(),
+        first: receipt(&events[0]),
+        last: receipt(events.last().unwrap()),
+    };
+    Ok(Dataset {
+        info,
+        events,
+        replay: data.into(),
+        offsets,
+    })
+}
+fn catalog(paths: Vec<PathBuf>, enabled: bool) -> Research {
+    let mut datasets = Vec::<Dataset>::new();
+    let mut budget = 200_000;
+    for path in paths {
+        match load(&path, budget) {
+            Ok(d) if !datasets.iter().any(|r| r.info.digest == d.info.digest) => {
+                budget -= d.events.len();
+                datasets.push(d)
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("Unavailable {}: {e}", path.display()),
+        }
+    }
+    datasets.sort_by_key(|d| {
+        (
+            d.info.synthetic,
+            d.info.symbol != "BTC/USD",
+            std::cmp::Reverse(d.info.count),
+        )
+    });
+    Research {
+        datasets,
+        feeds: live::init(enabled),
+        slots: Arc::new(Semaphore::new(2)),
+    }
 }
 
-async fn feed(tx: watch::Sender<Live>) {
-    loop {
-        let mut book = OrderBook::new("BTC/USD", 10).unwrap();
-        let recorder = KrakenRecorder::new(KrakenRecorderConfig {
-            duration: Duration::from_secs(86400),
-            ..Default::default()
-        })
-        .unwrap();
-        let result = recorder
-            .record(|e| {
-                let view = frame(&mut book, e)?;
-                if matches!(
-                    e.payload,
-                    P::BookSnapshot { .. }
-                        | P::BookUpdate { .. }
-                        | P::BookInvalidated { .. }
-                        | P::ConnectionStatus { .. }
-                ) {
-                    tx.send_replace(book.is_synchronized().then(|| (Instant::now(), view)));
-                }
-                Ok(())
-            })
-            .await;
-        tx.send_replace(None);
-        if let Err(err) = result {
-            eprintln!("Public feed: {err}");
-        }
-        tokio::time::sleep(Duration::from_secs(10)).await;
-    }
+async fn timeline(
+    State(s): State<Arc<Research>>,
+    Query(q): Query<Selection>,
+) -> Result<Body, Failure> {
+    let (d, range) = s.select(&q)?;
+    let times: Vec<_> = d.events[range.clone()].iter().map(receipt).collect();
+    let trades:Vec<_>=d.events[range.clone()].iter().enumerate().filter_map(|(i,e)|match &e.payload{
+        P::Trade(t)=>Some(json!({"index":i,"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":t.price})),_=>None
+    }).collect();
+    Ok((
+        JSON,
+        json!({"digest":d.info.digest,"start":range.start,"times":times,"trades":trades})
+            .to_string()
+            .into(),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Page {
+    dataset: String,
+    index: usize,
+}
+async fn depth(State(s): State<Arc<Research>>, Query(p): Query<Page>) -> Result<Body, Failure> {
+    let d = s.dataset(Some(&p.dataset))?;
+    let offset = d
+        .offsets
+        .get(p.index)
+        .ok_or((StatusCode::BAD_REQUEST, "Invalid depth index".into()))?;
+    Ok((JSON, d.replay.slice(offset.clone())))
 }
 
 #[derive(Deserialize)]
@@ -122,17 +242,18 @@ struct Run {
     strategy: String,
     fast: usize,
     slow: usize,
-    allocation: u32,
+    allocation: Decimal,
     fee: u32,
     slippage: u32,
     latency: u32,
 }
 
-fn simulate(state: &Research, p: Run) -> Result<Json<Value>, String> {
+fn simulate(d: &Dataset, range: Range<usize>, p: Run) -> Result<Body, String> {
     if p.fast == 0
         || p.fast >= p.slow
         || p.slow > 10000
-        || !(1..=100).contains(&p.allocation)
+        || p.allocation <= Decimal::ZERO
+        || p.allocation > Decimal::from(100)
         || p.fee > 500
         || p.slippage > 500
         || p.latency > 60000
@@ -140,39 +261,71 @@ fn simulate(state: &Research, p: Run) -> Result<Json<Value>, String> {
         return Err("Check windows, allocation, fees and latency".into());
     }
     let mut cfg = BacktestConfig {
+        symbol: d.info.symbol.clone(),
         strict_book_validation: true,
         ..Default::default()
     };
     cfg.execution.taker_fee_bps = p.fee.into();
     cfg.execution.extra_taker_slippage_bps = p.slippage.into();
     cfg.execution.latency_ns = i64::from(p.latency) * 1_000_000;
-    let size = Decimal::new(p.allocation.into(), 2);
+    let size = p.allocation / Decimal::from(100);
+    fn evaluate(
+        d: &Dataset,
+        r: &Range<usize>,
+        cfg: &BacktestConfig,
+        strategy: &mut impl Strategy,
+    ) -> Result<quantforge_backtester::BacktestOutcome, String> {
+        run_after_prefix(
+            d.events[..r.end]
+                .iter()
+                .map(Ok::<_, std::convert::Infallible>),
+            cfg,
+            strategy,
+            0,
+            r.start,
+        )
+        .map_err(|e| e.to_string())
+    }
     let mut out = match p.strategy.as_str() {
-        "hold" => run_backtest(&state.events, &cfg, &mut BuyAndHoldStrategy::new(size)),
-        "cross" => run_backtest(
-            &state.events,
+        "hold" => evaluate(d, &range, &cfg, &mut BuyAndHoldStrategy::new(size)),
+        "cross" => evaluate(
+            d,
+            &range,
             &cfg,
             &mut MovingAverageCrossoverStrategy::new(p.fast, p.slow, size, 0),
         ),
         _ => return Err("Unknown strategy".into()),
+    }?;
+    if out.equity_curve.is_empty() {
+        return Err("No synchronized portfolio marks in range".into());
     }
-    .map_err(|e| e.to_string())?;
-    out.report.input_sha256 = Some(state.digest.clone());
-    Ok(Json(json!({"report":out.report,"curve":out.equity_curve})))
+    out.report.input_sha256 = Some(d.info.digest.clone());
+    // Serialize the native report and full curve without a second history tree.
+    let mut data = Vec::new();
+    data.extend_from_slice(br#"{"window":"#);
+    serde_json::to_writer(&mut data,&json!({"start":range.start,"end":range.end,"first":receipt(&d.events[range.start]),"last":receipt(&d.events[range.end-1])})).map_err(|e|e.to_string())?;
+    data.extend_from_slice(br#","report":"#);
+    serde_json::to_writer(&mut data, &out.report).map_err(|e| e.to_string())?;
+    data.extend_from_slice(br#","curve":"#);
+    serde_json::to_writer(&mut data, &out.equity_curve).map_err(|e| e.to_string())?;
+    data.push(b'}');
+    Ok((JSON, data.into()))
 }
 
 async fn run(
-    State(state): State<Research>,
+    State(s): State<Arc<Research>>,
+    Query(q): Query<Selection>,
     Json(p): Json<Run>,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    let permit = state
+) -> Result<Body, Failure> {
+    let permit = s
         .slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Busy, retry shortly".into()))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        simulate(&state, p)
+        let (d, r) = s.select(&q)?;
+        simulate(d, r, p).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
     })
     .await
     .map_err(|_| {
@@ -181,77 +334,42 @@ async fn run(
             "Simulation failed".to_string(),
         )
     })?
-    .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
-}
-
-fn load(path: String, live: watch::Receiver<Live>) -> Result<Research, Error> {
-    let mut reader = EventReader::open_strict(path)?;
-    let header = reader.header().clone();
-    if header.symbol != "BTC/USD" {
-        return Err("Expected BTC/USD".into());
-    }
-    let events = reader.by_ref().take(10001).collect::<Result<Vec<_>, _>>()?;
-    if events.is_empty() || events.len() > 10000 {
-        return Err("Dashboard accepts 1–10000 events".into());
-    }
-    let digest = reader.digest()?.to_string();
-    // Serialize one depth frame at a time. Keep stable, sorted response keys.
-    let mut data = Vec::new();
-    data.extend_from_slice(br#"{"digest":"#);
-    serde_json::to_writer(&mut data, &digest)?;
-    data.extend_from_slice(br#","frames":["#);
-    write_frames(&events, &mut data)?;
-    data.extend_from_slice(br#"],"header":"#);
-    serde_json::to_writer(&mut data, &json!(header))?;
-    data.push(b'}');
-    let replay = Bytes::from(data);
-    Ok(Research {
-        events: Arc::new(events),
-        replay,
-        digest,
-        live,
-        slots: Arc::new(Semaphore::new(2)),
-    })
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let (tx, rx) = watch::channel(None);
-    let state = load(
-        std::env::args()
-            .nth(1)
-            .unwrap_or_else(|| "fixtures/synthetic_btcusd.jsonl".into()),
-        rx,
-    )?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8787").await?;
-    let app = Router::new()
-        .route("/api/health", get(|| async { Json(ApiStatus::default()) }))
-        .route(
-            "/api/replay",
-            get(|State(s): State<Research>| async move {
-                (
-                    [(axum::http::header::CONTENT_TYPE, "application/json")],
-                    s.replay,
-                )
-            }),
-        )
-        .route(
-            "/api/book",
-            get(|State(s): State<Research>| async move {
-                Json(
-                    s.live
-                        .borrow()
-                        .as_ref()
-                        .filter(|(t, _)| t.elapsed() < Duration::from_secs(10))
-                        .map(|(_, v)| v.clone()),
-                )
-            }),
-        )
-        .route("/api/backtest", post(run))
-        .with_state(state);
-    let server = async { axum::serve(listener, app).await };
-    if std::env::var("QF_LIVE").as_deref() == Ok("1") {
-        tokio::select! { result=server=>result?, _=feed(tx)=>{} }
+    let enabled = std::env::var("QF_LIVE").as_deref() != Ok("0");
+    let mut paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if paths.is_empty() {
+        if let Ok(entries) = std::fs::read_dir("data/recordings") {
+            paths.extend(entries.flatten().map(|e| e.path()).filter(|p| {
+                p.join("manifest.json").is_file() || p.extension().is_some_and(|e| e == "jsonl")
+            }));
+            paths.sort();
+        }
+        if Path::new("data/audit1830.jsonl").exists()
+            && !Path::new("data/recordings/BTC-audit").exists()
+        {
+            paths.insert(0, "data/audit1830.jsonl".into())
+        }
+    }
+    paths.insert(0, FIXTURE.into());
+    let state = Arc::new(catalog(paths, enabled));
+    let feeds = state.feeds.clone();
+    let app=Router::new()
+        .route("/api/health",get(||async{Json(ApiStatus::default())}))
+        .route("/api/datasets",get(|State(s):State<Arc<Research>>|async move{Json(json!({"pairs":PAIRS,"datasets":s.datasets.iter().map(|d|&d.info).collect::<Vec<_>>()}))}))
+        .route("/api/replay",get(|State(s):State<Arc<Research>>,Query(q):Query<Selection>|async move{
+            if q.from.is_some()||q.to.is_some(){return Err((StatusCode::BAD_REQUEST,"Use timeline for ranges".into()))}
+            Ok((JSON,s.dataset(q.dataset.as_deref())?.replay.clone()))
+        }))
+        .route("/api/timeline",get(timeline)).route("/api/depth",get(depth))
+        .route("/api/book",get(live::book)).route("/api/live",get(live::stream))
+        .route("/api/backtest",post(run)).with_state(state);
+    let server =
+        async { axum::serve(tokio::net::TcpListener::bind("127.0.0.1:8787").await?, app).await };
+    if enabled {
+        tokio::select! {result=server=>result?,_=live::start(feeds)=>{}}
     } else {
         server.await?;
     }
@@ -261,16 +379,36 @@ async fn main() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture() -> Research {
+        catalog(
+            vec![
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(FIXTURE),
+            ],
+            false,
+        )
+    }
+    fn params(fast: usize) -> Run {
+        Run {
+            fast,
+            slow: 16,
+            strategy: "cross".into(),
+            allocation: 50.into(),
+            fee: 26,
+            slippage: 0,
+            latency: 0,
+        }
+    }
     #[test]
-    fn verified_replay_and_simulation() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/synthetic_btcusd.jsonl"
-        );
-        let s = load(path.into(), watch::channel(None).1).unwrap();
-        let v: Value = serde_json::from_slice(&s.replay).unwrap();
-        assert_eq!(v["frames"].as_array().unwrap().len(), s.events.len());
-        let mut invalid = s.events[..2].to_vec();
+    fn explicit_synthetic_only_and_strict_replay() {
+        let s = fixture();
+        assert!(s.dataset(None).is_err());
+        assert!(s.dataset(Some("unknown")).is_err());
+        let d = &s.datasets[0];
+        let v: Value = serde_json::from_slice(&d.replay).unwrap();
+        assert_eq!(v["frames"].as_array().unwrap().len(), d.events.len());
+        let mut invalid = d.events[..2].to_vec();
         invalid[1].seq += 1;
         assert!(write_frames(&invalid, &mut vec![]).is_err());
         if let P::BookSnapshot { checksum, .. } = &mut invalid[0].payload {
@@ -279,18 +417,35 @@ mod tests {
             panic!("expected fixture snapshot");
         }
         assert!(write_frames(&invalid[..1], &mut vec![]).is_err());
-        let params = |fast| Run {
-            fast,
-            slow: 16,
-            strategy: "cross".into(),
-            allocation: 50,
-            fee: 26,
-            slippage: 0,
-            latency: 0,
-        };
-        assert!(simulate(&s, params(16)).is_err());
-        let result = simulate(&s, params(5)).unwrap().0;
+        assert!(simulate(d, 0..d.events.len(), params(16)).is_err());
+        let result: Value =
+            serde_json::from_slice(&simulate(d, 0..d.events.len(), params(5)).unwrap().1).unwrap();
         assert_eq!(result["report"]["input_sha256"], v["digest"]);
         assert!(!result["report"]["fills"].as_array().unwrap().is_empty());
+    }
+    #[test]
+    fn receipt_window_is_inclusive_with_no_suffix_access() {
+        let mut s = fixture();
+        let d = &s.datasets[0];
+        let mut q = Selection {
+            dataset: Some(d.info.digest.clone()),
+            from: Some(receipt(&d.events[30])),
+            to: Some(receipt(&d.events[200])),
+        };
+        let (d, r) = s.select(&q).unwrap();
+        assert!(r.start > 0 && r.end < d.events.len());
+        assert!(receipt(&d.events[r.start - 1]) < q.from.unwrap());
+        assert!(receipt(&d.events[r.end]) > q.to.unwrap());
+        let before = simulate(d, r.clone(), params(5)).unwrap().1;
+        let v: Value = serde_json::from_slice(&before).unwrap();
+        for mark in v["curve"].as_array().unwrap() {
+            let ms = mark["timestamp_ns"].as_i64().unwrap() / 1_000_000;
+            assert!((q.from.unwrap()..=q.to.unwrap()).contains(&ms));
+        }
+        let d = &mut s.datasets[0];
+        d.events[r.end].seq = 0;
+        assert_eq!(before, simulate(d, r, params(5)).unwrap().1);
+        q.to = Some(0);
+        assert!(s.select(&q).is_err());
     }
 }
