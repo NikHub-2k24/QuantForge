@@ -1,3 +1,4 @@
+mod history;
 mod live;
 use axum::{
     Json, Router,
@@ -34,9 +35,14 @@ const JSON: [(axum::http::HeaderName, &str); 1] =
 type Body = ([(axum::http::HeaderName, &'static str); 1], Bytes);
 
 struct Research {
-    datasets: Vec<Dataset>,
+    datasets: Vec<Entry>,
+    session: std::sync::Mutex<Option<Arc<Dataset>>>,
     feeds: live::Feeds,
     slots: Arc<Semaphore>,
+}
+struct Entry {
+    info: Info,
+    path: PathBuf,
 }
 #[derive(Serialize)]
 struct Info {
@@ -67,19 +73,40 @@ fn receipt(e: &MarketEvent) -> i64 {
 }
 
 impl Research {
-    fn dataset(&self, id: Option<&str>) -> Result<&Dataset, Failure> {
-        self.datasets
-            .iter()
-            .find(|d| match id {
-                Some(s) => s == d.info.digest,
-                None => !d.info.synthetic,
-            })
-            .ok_or((
-                StatusCode::NOT_FOUND,
-                "Requested recording unavailable".into(),
-            ))
+    fn dataset(&self, id: Option<&str>) -> Result<Arc<Dataset>, Failure> {
+        let known = self.datasets.iter().find(|d| match id {
+            Some(key) => key == d.info.digest,
+            None => !d.info.synthetic,
+        });
+        let selected = known.map(|d| d.info.digest.as_str()).or(id);
+        if let Some(key) = selected
+            && key.len() == 64
+            && key.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            let mut cached = self.session.lock().unwrap();
+            if let Some(d) = cached.as_ref()
+                && d.info.digest == key
+            {
+                return Ok(d.clone());
+            }
+            let path = known
+                .map(|d| d.path.clone())
+                .unwrap_or_else(|| Path::new("data/sessions").join(key));
+            if (known.is_some() || path.join("session.json").is_file())
+                && let Ok(data) = load(&path, 200_000)
+                && data.info.digest == key
+            {
+                let d = Arc::new(data);
+                *cached = Some(d.clone());
+                return Ok(d);
+            }
+        }
+        Err((
+            StatusCode::NOT_FOUND,
+            "Requested recording unavailable".into(),
+        ))
     }
-    fn select(&self, q: &Selection) -> Result<(&Dataset, Range<usize>), Failure> {
+    fn select(&self, q: &Selection) -> Result<(Arc<Dataset>, Range<usize>), Failure> {
         let d = self.dataset(q.dataset.as_deref())?;
         let start = d
             .events
@@ -179,13 +206,11 @@ fn load(path: &Path, limit: usize) -> Result<Dataset, Error> {
     })
 }
 fn catalog(paths: Vec<PathBuf>, enabled: bool) -> Research {
-    let mut datasets = Vec::<Dataset>::new();
-    let mut budget = 200_000;
+    let mut datasets = Vec::<Entry>::new();
     for path in paths {
-        match load(&path, budget) {
+        match load(&path, 200_000) {
             Ok(d) if !datasets.iter().any(|r| r.info.digest == d.info.digest) => {
-                budget -= d.events.len();
-                datasets.push(d)
+                datasets.push(Entry { info: d.info, path })
             }
             Ok(_) => {}
             Err(e) => eprintln!("Unavailable {}: {e}", path.display()),
@@ -200,6 +225,7 @@ fn catalog(paths: Vec<PathBuf>, enabled: bool) -> Research {
     });
     Research {
         datasets,
+        session: Default::default(),
         feeds: live::init(enabled),
         slots: Arc::new(Semaphore::new(2)),
     }
@@ -242,6 +268,7 @@ struct Run {
     strategy: String,
     fast: usize,
     slow: usize,
+    capital: Option<Decimal>,
     allocation: Decimal,
     fee: u32,
     slippage: u32,
@@ -265,6 +292,12 @@ fn simulate(d: &Dataset, range: Range<usize>, p: Run) -> Result<Body, String> {
         strict_book_validation: true,
         ..Default::default()
     };
+    if let Some(cash) = p.capital {
+        if cash <= Decimal::ZERO || cash > Decimal::from(1_000_000_000u32) {
+            return Err("Invalid capital".into());
+        }
+        cfg.portfolio.initial_cash_usd = cash;
+    }
     cfg.execution.taker_fee_bps = p.fee.into();
     cfg.execution.extra_taker_slippage_bps = p.slippage.into();
     cfg.execution.latency_ns = i64::from(p.latency) * 1_000_000;
@@ -325,7 +358,7 @@ async fn run(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let (d, r) = s.select(&q)?;
-        simulate(d, r, p).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+        simulate(&d, r, p).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
     })
     .await
     .map_err(|_| {
@@ -356,16 +389,35 @@ async fn main() -> Result<(), Error> {
     paths.insert(0, FIXTURE.into());
     let state = Arc::new(catalog(paths, enabled));
     let feeds = state.feeds.clone();
-    let app=Router::new()
-        .route("/api/health",get(||async{Json(ApiStatus::default())}))
-        .route("/api/datasets",get(|State(s):State<Arc<Research>>|async move{Json(json!({"pairs":PAIRS,"datasets":s.datasets.iter().map(|d|&d.info).collect::<Vec<_>>()}))}))
-        .route("/api/replay",get(|State(s):State<Arc<Research>>,Query(q):Query<Selection>|async move{
-            if q.from.is_some()||q.to.is_some(){return Err((StatusCode::BAD_REQUEST,"Use timeline for ranges".into()))}
-            Ok((JSON,s.dataset(q.dataset.as_deref())?.replay.clone()))
-        }))
-        .route("/api/timeline",get(timeline)).route("/api/depth",get(depth))
-        .route("/api/book",get(live::book)).route("/api/live",get(live::stream))
-        .route("/api/backtest",post(run)).with_state(state);
+    let app = Router::new()
+        .route("/api/history", get(history::list).post(history::candles))
+        .route("/api/session", post(history::save))
+        .route("/api/health", get(|| async { Json(ApiStatus::default()) }))
+        .route(
+            "/api/datasets",
+            get(|State(s): State<Arc<Research>>| async move {
+                let mut datasets: Vec<_> = s.datasets.iter().map(|d| json!(d.info)).collect();
+                datasets.extend(history::sessions());
+                Json(json!({"pairs":PAIRS,"datasets":datasets}))
+            }),
+        )
+        .route(
+            "/api/replay",
+            get(
+                |State(s): State<Arc<Research>>, Query(q): Query<Selection>| async move {
+                    if q.from.is_some() || q.to.is_some() {
+                        return Err((StatusCode::BAD_REQUEST, "Use timeline for ranges".into()));
+                    }
+                    Ok((JSON, s.dataset(q.dataset.as_deref())?.replay.clone()))
+                },
+            ),
+        )
+        .route("/api/timeline", get(timeline))
+        .route("/api/depth", get(depth))
+        .route("/api/book", get(live::book))
+        .route("/api/live", get(live::stream))
+        .route("/api/backtest", post(run))
+        .with_state(state);
     let server =
         async { axum::serve(tokio::net::TcpListener::bind("127.0.0.1:8787").await?, app).await };
     if enabled {
@@ -394,6 +446,7 @@ mod tests {
             fast,
             slow: 16,
             strategy: "cross".into(),
+            capital: None,
             allocation: 50.into(),
             fee: 26,
             slippage: 0,
@@ -405,7 +458,7 @@ mod tests {
         let s = fixture();
         assert!(s.dataset(None).is_err());
         assert!(s.dataset(Some("unknown")).is_err());
-        let d = &s.datasets[0];
+        let d = &s.dataset(Some(&s.datasets[0].info.digest)).unwrap();
         let v: Value = serde_json::from_slice(&d.replay).unwrap();
         assert_eq!(v["frames"].as_array().unwrap().len(), d.events.len());
         let mut invalid = d.events[..2].to_vec();
@@ -426,7 +479,7 @@ mod tests {
     #[test]
     fn receipt_window_is_inclusive_with_no_suffix_access() {
         let mut s = fixture();
-        let d = &s.datasets[0];
+        let d = load(&s.datasets[0].path, 200_000).unwrap();
         let mut q = Selection {
             dataset: Some(d.info.digest.clone()),
             from: Some(receipt(&d.events[30])),
@@ -436,13 +489,14 @@ mod tests {
         assert!(r.start > 0 && r.end < d.events.len());
         assert!(receipt(&d.events[r.start - 1]) < q.from.unwrap());
         assert!(receipt(&d.events[r.end]) > q.to.unwrap());
-        let before = simulate(d, r.clone(), params(5)).unwrap().1;
+        let before = simulate(&d, r.clone(), params(5)).unwrap().1;
         let v: Value = serde_json::from_slice(&before).unwrap();
         for mark in v["curve"].as_array().unwrap() {
             let ms = mark["timestamp_ns"].as_i64().unwrap() / 1_000_000;
             assert!((q.from.unwrap()..=q.to.unwrap()).contains(&ms));
         }
-        let d = &mut s.datasets[0];
+        drop(d);
+        let d = Arc::get_mut(s.session.get_mut().unwrap().as_mut().unwrap()).unwrap();
         d.events[r.end].seq = 0;
         assert_eq!(before, simulate(d, r, params(5)).unwrap().1);
         q.to = Some(0);

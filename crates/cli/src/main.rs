@@ -219,22 +219,27 @@ async fn main() -> Result<()> {
             let mut writer =
                 EventWriter::create(&output, &symbol, EventSource::KrakenSpotWsV2, None)
                     .context("failed creating event writer")?;
-            let stats = recorder
-                .record(|ev| {
-                    writer.write_event(ev)?;
+            let stats = tokio::select! {
+                result = recorder.record(|event| {
+                    writer.write_event(event)?;
                     Ok(())
-                })
-                .await
-                .context("recording failed")?;
+                }) => Some(result.context("recording failed")?),
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    None
+                }
+            };
             let (written, sha256) = writer.finish().context("failed finalizing event log")?;
             println!(
                 "Recorded {written} events from {} to {} (sha256={sha256})",
                 EventSource::KrakenSpotWsV2.label(),
                 output.display()
             );
-            println!("{stats:?}");
-            if stats.book_snapshots == 0 {
-                bail!("no validated book snapshot received during recording");
+            if let Some(stats) = stats {
+                println!("{stats:?}");
+                if stats.book_snapshots == 0 {
+                    bail!("no validated book snapshot received during recording");
+                }
             }
         }
         Commands::GenerateFixture {
