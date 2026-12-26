@@ -44,3 +44,23 @@ python3 scripts/compare.py fixtures/synthetic_btcusd.jsonl data/comparison-01
 The script runs both built-in strategies under baseline assumptions, doubled fees, and 500 ms latency. It verifies repeated replays and a shared input digest before writing comparison.csv. Each scenario keeps its JSON and CSV reports. The example uses synthetic data. These fixed scenarios are sensitivity checks, with no optimization or out-of-sample claims.
 
 Replay now bounds market buy prices with `--buy-protection-bps` (default 100). Reports include outstanding reservations, completed round trips and daily risk estimates. Short recordings intentionally produce null annualized metrics. See [financial conventions](ARCHITECTURE.md).
+
+### Optional BTC/USD venue profile
+
+```bash
+target/release/quantforge replay --input fixtures/synthetic_btcusd.jsonl --venue profiles/kraken-btc-usd.json --strategy buy-and-hold --output-dir data/venue
+python3 scripts/verify_venue.py
+```
+
+The profile pins four rules from a public Kraken WebSocket v2 instrument snapshot. Check the applicable rules for a historical dataset before using it. Omit `--venue` for the original execution model. Reports retain the resolved profile. Pass saved BTC/USD log paths to the verification script to check their simulated buy fills.
+
+To model a hypothetical volume discount and market impact, add these fields to a copy of the profile.
+
+```json
+{
+  "impact_bps": "10",
+  "tiers": [{"from_usd": "10000", "maker_bps": "10", "taker_bps": "15"}]
+}
+```
+
+These illustrative rates do not represent a verified Kraken fee schedule. The CLI maker and taker rates apply below the first threshold.

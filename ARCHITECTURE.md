@@ -26,3 +26,11 @@ From 100 days, historical 95% VaR is the loss at descending rank ceil(0.05 × da
 Round trips accumulate signed cash flows net of fees until flat. Reversals split fees proportionally at zero position. Open trades are excluded. Win rate counts strictly profitable trips divided by all closed trips, including breakevens. Profit factor divides summed net gains by absolute summed net losses. A zero denominator yields null.
 
 The seeded bootstrap resamples individual returns with replacement for paths of equal length, reporting rounded-index percentiles of final equity and maximum percentage drawdown. It ignores serial dependence. Chronological split helpers and stress configuration exist without a full research pipeline.
+
+### Optional venue model
+
+The BTC/USD profile uses price_increment 0.1 USD, qty_increment 0.00000001 BTC, qty_min 0.00006 BTC and cost_min 0.50 USD from the public Kraken v2 instrument feed. Invalid order sizes, off-tick limits and insufficient order notionals are rejected. Market order checks use the current opposite quote. Buy protection caps round down. Partial fill sizes round down to whole lots. Minimums apply at submission. This snapshot cannot establish historical rules or account-specific eligibility.
+
+Fee tiers use ascending positive USD thresholds. Each simulated fill uses the highest threshold reached by prior gross fill notional over the trailing 30 × 24 hours, excluding the left endpoint. Equal timestamps follow fill order. A fill crossing a threshold affects subsequent fills. The simulation starts with zero volume and excludes external account activity. Buy reservations cover the largest configured fee rate. Stress multipliers apply to every tier.
+
+For displayed level quantity Q, previously consumed quantity C and proposed fill q, the additional adverse impact in bps is impact_bps × (C + q/2) / Q. Add it to fixed slippage before applying the buy or sell multiplier. Round buys up and sells down to the venue tick. If the adjusted level breaches the limit, stop the sweep without consuming that slice. The model does not optimize a smaller slice at the same price. This is a sensitivity assumption with no persistent effect on historical quotes and no empirical impact calibration. Maker fills remain at the resting limit.

@@ -69,4 +69,6 @@ Run `python3 scripts/compare.py fixtures/synthetic_btcusd.jsonl data/new-compari
 
 ### Milestone 2 execution profiles
 
-Verified BTC/USD constraints against Kraken's public instrument snapshot. Added optional venue JSON, simulated rolling fee tiers, size-dependent impact and reversal reconciliation. Targeted simulator and portfolio tests passed before the final partial-fill lot check. Full validation follows.
+Verified BTC/USD constraints against Kraken's public instrument snapshot. Added optional venue JSON, simulated rolling fee tiers, size-dependent impact and reversal reconciliation. Formatting, strict workspace Clippy, 45 tests, release build and offline verification passed at e4f0f8b. The reversal test reconciles a partial exit, long-to-short and short-to-long reversals, and a final close net of fees.
+
+Run python3 scripts/verify_venue.py with the synthetic fixture and both saved captures. Six deterministic buy-and-hold runs independently verified tick and lot alignment and fee arithmetic for 24 simulated fills across baseline and illustrative stress settings. The 10 bps impact and USD 1 tier threshold deliberately exercise the model. They are not exchange estimates. Longer histories are still needed for daily analytics and impact calibration.
