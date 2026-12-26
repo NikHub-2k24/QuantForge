@@ -478,7 +478,12 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
                 fills = self.sim.on_book(view.sim_time_ns, view.orderbook);
             }
             EventPayload::Trade(trade) => {
-                fills = self.sim.on_trade(view.sim_time_ns, view.orderbook, trade);
+                fills = self.sim.on_timestamped_trade(
+                    view.sim_time_ns,
+                    view.orderbook,
+                    trade,
+                    view.event.exchange_ts_ns,
+                );
             }
             _ => {}
         }
@@ -940,9 +945,16 @@ mod tests {
         });
         let mut cfg = BacktestConfig::default();
         cfg.execution.latency_ns = 0;
+        events[1].exchange_ts_ns = Some(200);
+        events[2].exchange_ts_ns = Some(201);
         let result = run_backtest(&events, &cfg, &mut Passive).unwrap();
         assert_eq!(result.report.metrics.total_fees_paid_usd, dec!(0.01584));
         assert_eq!(result.report.metrics.net_pnl_usd, dec!(0.08416));
+
+        // Received later, but executed before our simulated order joined the queue.
+        events[2].exchange_ts_ns = Some(199);
+        let late = run_backtest(&events, &cfg, &mut Passive).unwrap();
+        assert!(late.report.fills.is_empty());
     }
 
     #[test]

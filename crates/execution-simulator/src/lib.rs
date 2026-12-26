@@ -110,6 +110,9 @@ pub struct Order {
     #[serde(default)]
     pub cancel_at_ns: Option<i64>,
     pub queue_initialized: bool,
+    /// Exchange time of the book event where this passive order first rested.
+    #[serde(default)]
+    pub resting_exchange_ts_ns: Option<i64>,
     pub queue_ahead_qty: Decimal,
     pub queue_assumption: QueueAssumption,
     pub tag: String,
@@ -371,6 +374,7 @@ impl ExecutionSimulator {
             cancel_at_ns: None,
             ready_at_ns: submit_ts_ns.saturating_add(self.cfg.latency_ns),
             queue_initialized: false,
+            resting_exchange_ts_ns: None,
             queue_ahead_qty: Decimal::ZERO,
             queue_assumption: QueueAssumption::ConservativeBackOfQueue,
             tag: req.tag,
@@ -474,6 +478,7 @@ impl ExecutionSimulator {
                                 book.qty_at(rest_side, limit_px).unwrap_or(Decimal::ZERO);
                             order.queue_ahead_qty = visible_ahead;
                             order.queue_initialized = true;
+                            order.resting_exchange_ts_ns = book.last_timestamp_ns();
                         }
                         remaining_orders.push(order);
                     }
@@ -488,6 +493,18 @@ impl ExecutionSimulator {
     /// Processes an observed market trade against resting passive limit orders using
     /// conservative back-of-queue depletion. Deduplicates `trade_id`.
     pub fn on_trade(&mut self, sim_time_ns: i64, book: &OrderBook, trade: &TradeData) -> Vec<Fill> {
+        self.on_timestamped_trade(sim_time_ns, book, trade, None)
+    }
+
+    /// Compare exchange timestamps only with each other. Receipt time still
+    /// determines visibility. Untimed prints keep the receipt-order model.
+    pub fn on_timestamped_trade(
+        &mut self,
+        sim_time_ns: i64,
+        book: &OrderBook,
+        trade: &TradeData,
+        exchange_ts_ns: Option<i64>,
+    ) -> Vec<Fill> {
         self.advance_time(sim_time_ns);
         if !book.is_synchronized() || !self.liquidity.mark_trade_seen(trade.trade_id) {
             return Vec::new();
@@ -522,6 +539,9 @@ impl ExecutionSimulator {
             if sim_time_ns < order.ready_at_ns
                 || order.order_type != OrderType::Limit
                 || !order.queue_initialized
+                || exchange_ts_ns
+                    .zip(order.resting_exchange_ts_ns)
+                    .is_some_and(|(print, resting)| print < resting)
             {
                 kept.push(order);
                 continue;
