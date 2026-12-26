@@ -105,6 +105,8 @@ pub struct Order {
     pub time_in_force: TimeInForce,
     pub submitted_at_ns: i64,
     pub ready_at_ns: i64,
+    #[serde(default)]
+    pub cancel_at_ns: Option<i64>,
     pub queue_initialized: bool,
     pub queue_ahead_qty: Decimal,
     pub queue_assumption: QueueAssumption,
@@ -342,6 +344,7 @@ impl ExecutionSimulator {
             limit_price: req.limit_price,
             time_in_force: req.time_in_force,
             submitted_at_ns: submit_ts_ns,
+            cancel_at_ns: None,
             ready_at_ns: submit_ts_ns.saturating_add(self.cfg.latency_ns),
             queue_initialized: false,
             queue_ahead_qty: Decimal::ZERO,
@@ -349,6 +352,36 @@ impl ExecutionSimulator {
             tag: req.tag,
         });
         Ok(id)
+    }
+
+    /// A cancellation in flight leaves the order executable and reserved.
+    pub fn request_cancel(&mut self, id: u64, now: i64, delay_ns: i64) -> bool {
+        if delay_ns < 0 {
+            return false;
+        }
+        let Some(order) = self.open_orders.iter_mut().find(|o| o.id == id) else {
+            return false;
+        };
+        if order.cancel_at_ns.is_some() {
+            return false;
+        }
+        order.cancel_at_ns = Some(now.saturating_add(delay_ns));
+        if delay_ns == 0 {
+            self.advance_time(now);
+        }
+        true
+    }
+
+    /// At equal timestamps cancellation takes precedence over matching.
+    pub fn advance_time(&mut self, now: i64) {
+        self.open_orders.retain(|order| {
+            if order.cancel_at_ns.is_some_and(|deadline| deadline <= now) {
+                self.canceled_unfilled_qty += order.remaining_qty();
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Immediate simulated cancellation, including orders still in flight.
@@ -370,6 +403,7 @@ impl ExecutionSimulator {
 
     /// Processes a book update/snapshot against ready orders (never fills on unsynchronized books).
     pub fn on_book(&mut self, sim_time_ns: i64, book: &OrderBook) -> Vec<Fill> {
+        self.advance_time(sim_time_ns);
         self.liquidity.sync_book(book);
         if !book.is_synchronized() {
             return Vec::new();
@@ -430,19 +464,40 @@ impl ExecutionSimulator {
     /// Processes an observed market trade against resting passive limit orders using
     /// conservative back-of-queue depletion. Deduplicates `trade_id`.
     pub fn on_trade(&mut self, sim_time_ns: i64, book: &OrderBook, trade: &TradeData) -> Vec<Fill> {
+        self.advance_time(sim_time_ns);
         if !book.is_synchronized() || !self.liquidity.mark_trade_seen(trade.trade_id) {
             return Vec::new();
         }
         let mut fills = Vec::new();
         let mut trade_remaining = trade.qty;
+        // Same-price orders can share the external queue ahead of them.
+        let mut external_depleted = Decimal::ZERO;
         let mut kept = Vec::with_capacity(self.open_orders.len());
 
-        let pending = std::mem::take(&mut self.open_orders);
+        let mut pending = std::mem::take(&mut self.open_orders);
+        // Only resting contra orders compete for this print. Restore submission
+        // order afterwards so passive priority cannot reorder future takers.
+        let contra = match trade.side {
+            TradeSide::Buy => OrderSide::Sell,
+            TradeSide::Sell => OrderSide::Buy,
+        };
+        pending.sort_by_key(|o| {
+            let price = o.limit_price.unwrap_or_default();
+            (
+                o.side != contra,
+                if contra == OrderSide::Buy {
+                    -price
+                } else {
+                    price
+                },
+                o.ready_at_ns,
+                o.id,
+            )
+        });
         for mut order in pending {
             if sim_time_ns < order.ready_at_ns
                 || order.order_type != OrderType::Limit
                 || !order.queue_initialized
-                || trade_remaining <= Decimal::ZERO
             {
                 kept.push(order);
                 continue;
@@ -461,11 +516,14 @@ impl ExecutionSimulator {
             }
 
             if trade.price == limit_px {
-                // Consume queue ahead first (conservative back-of-queue assumption).
+                // A print consumes each unit of displayed external size once.
+                order.queue_ahead_qty =
+                    (order.queue_ahead_qty - external_depleted).max(Decimal::ZERO);
                 if order.queue_ahead_qty > Decimal::ZERO {
                     let depleted = order.queue_ahead_qty.min(trade_remaining);
                     order.queue_ahead_qty -= depleted;
                     trade_remaining -= depleted;
+                    external_depleted += depleted;
                 }
             } else {
                 // Price traded strictly through our limit; queue ahead at our price is assumed cleared.
@@ -491,6 +549,7 @@ impl ExecutionSimulator {
                 kept.push(order);
             }
         }
+        kept.sort_by_key(|o| o.id);
         self.open_orders = kept;
         fills
     }
@@ -623,6 +682,84 @@ mod tests {
         assert!(sim.cancel_order(id));
         assert!(!sim.cancel_order(id));
         assert_eq!(sim.canceled_unfilled_qty(), dec!(1));
+    }
+
+    #[test]
+    fn cancel_race_and_price_priority() {
+        let book = sample_book();
+        let mut sim = ExecutionSimulator::new(ExecutionConfig {
+            latency_ns: 0,
+            ..Default::default()
+        });
+        let order = |price| OrderRequest {
+            side: OrderSide::Buy,
+            order_type: OrderType::Limit,
+            qty: dec!(1),
+            limit_price: Some(price),
+            time_in_force: TimeInForce::GTC,
+            tag: String::new(),
+        };
+        let low = sim.submit_order(order(dec!(98)), 0).unwrap();
+        let high = sim.submit_order(order(dec!(99)), 0).unwrap();
+        sim.on_book(0, &book);
+        assert!(sim.request_cancel(high, 1, 10));
+        assert!(!sim.request_cancel(high, 2, 20));
+        let mut trade = TradeData {
+            trade_id: 1,
+            side: TradeSide::Sell,
+            price: dec!(97),
+            qty: dec!(0.4),
+            ord_type: TradeOrderType::Market,
+        };
+        assert_eq!(sim.on_trade(10, &book, &trade)[0].order_id, high);
+        trade.trade_id = 2;
+        assert_eq!(sim.on_trade(11, &book, &trade)[0].order_id, low);
+        assert_eq!(sim.canceled_unfilled_qty(), dec!(0.6));
+        assert!(sim.request_cancel(low, 12, 0));
+        assert!(sim.open_orders().is_empty());
+        assert_eq!(sim.canceled_unfilled_qty(), dec!(1.2));
+    }
+
+    #[test]
+    fn shared_external_queue_is_depleted_once_and_fills_are_fifo() {
+        let book = sample_book();
+        let mut sim = ExecutionSimulator::new(ExecutionConfig {
+            latency_ns: 0,
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            sim.submit_order(
+                OrderRequest {
+                    side: OrderSide::Buy,
+                    order_type: OrderType::Limit,
+                    qty: dec!(0.5),
+                    limit_price: Some(dec!(99)),
+                    time_in_force: TimeInForce::GTC,
+                    tag: String::new(),
+                },
+                0,
+            )
+            .unwrap();
+        }
+        sim.on_book(0, &book);
+        let mut print = TradeData {
+            trade_id: 1,
+            side: TradeSide::Sell,
+            price: dec!(99),
+            qty: dec!(1),
+            ord_type: TradeOrderType::Market,
+        };
+        assert!(sim.on_trade(1, &book, &print).is_empty());
+        print.trade_id = 2;
+        print.qty = dec!(0.7);
+        let fills = sim.on_trade(2, &book, &print);
+        assert_eq!(
+            fills
+                .iter()
+                .map(|f| (f.order_id, f.qty))
+                .collect::<Vec<_>>(),
+            vec![(1, dec!(0.5)), (2, dec!(0.2))]
+        );
     }
 
     fn sample_book() -> OrderBook {

@@ -39,7 +39,7 @@ Replay averaged 2.94 µs/event from batch time. This is not a tail-latency estim
 
 1. The initial DNS and proxy failures were resolved by granting ws.kraken.com and docs.kraken.com on the running cloud instance and using HTTP CONNECT with verified TLS. The official checksum guide confirmed the top-ten rule and reference CRC. A 15-second public BTC/USD capture produced 811 events including one snapshot, 778 updates and 30 trades. All 779 book checksums also matched an independent Python Decimal and zlib reconstruction. Both simulated strategies replayed byte-for-byte. SHA-256 was `7daa747dc33767c287e311ef6488ebbb2cd5122aa3568ae13536645b3e085065`. Captures remain in ignored cloud storage.
 2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. Configurable memory limits and out-of-core analytics remain open. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
-3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. Next work is pending-order cash and inventory reservation. See [assumptions](ARCHITECTURE.md).
+3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. Milestone 2 is underway. See [assumptions](ARCHITECTURE.md).
 
 ## Resume in Codex Cloud
 
@@ -62,3 +62,7 @@ cargo bench -p quantforge-backtester --bench replay_bench -- --sample-size 10 --
 
 Backtests now reserve pending cash, fees and inventory. Three targeted tests passed for competing orders and IOC price protection. Configure the default 100 bps cap with `--buy-protection-bps`.
 Daily metrics now suppress short histories and report annualized return, volatility, Sharpe, Sortino, Calmar, 95% historical VaR and Expected Shortfall. Added fee-inclusive round trips, win rate and profit factor. All five risk tests passed.
+
+Delayed cancellations, passive price-time ordering and shared displayed queue depletion are implemented. Simulated orders remain executable until cancellation takes effect. All 40 workspace tests, formatting, strict Clippy, release compilation and independent offline reconciliation passed in Codex Cloud. Both saved Kraken captures passed repeat verification for both strategies after the changes.
+
+Run `python3 scripts/compare.py fixtures/synthetic_btcusd.jsonl data/new-comparison` after building release. The six synthetic scenarios returned identical comparison CSVs in debug and release builds. Baseline, doubled fees and 500 ms latency respectively produced net USD PnL of −233.80, −467.80 and −233.70 for buy-and-hold and −500.03, −1018.11 and −500.90 for MA crossover. These are regression checks only. Daily analytics were tested with constructed histories. The short Kraken captures cannot validate long-horizon estimates. Resume with the remaining execution and accounting work in ROADMAP.md.

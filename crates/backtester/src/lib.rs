@@ -5,8 +5,8 @@ use quantforge_event_engine::{
     EventHandler, MarketView, ReplayConfig, ReplayEngine, ReplayError, ReplayStats,
 };
 use quantforge_execution_simulator::{
-    ExecutionConfig, ExecutionSimulator, Fill, OrderRequest, OrderSide, OrderType, QueueAssumption,
-    TimeInForce,
+    ExecutionConfig, ExecutionSimulator, Fill, Order, OrderRequest, OrderSide, OrderType,
+    QueueAssumption, TimeInForce,
 };
 use quantforge_market_data::{EventPayload, MarketEvent};
 use quantforge_portfolio::{EquityPoint, Portfolio, PortfolioConfig, PortfolioError};
@@ -22,6 +22,10 @@ use thiserror::Error;
 /// Strategy interface receiving strictly point-in-time market views (no look-ahead).
 pub trait Strategy {
     fn name(&self) -> &str;
+    /// Called after matching, before new submissions. IDs refer to current open orders.
+    fn cancellations(&mut self, _view: &MarketView<'_>, _open: &[Order]) -> Vec<u64> {
+        Vec::new()
+    }
     fn on_event(&mut self, view: &MarketView<'_>, portfolio: &Portfolio) -> Vec<OrderRequest>;
 }
 
@@ -205,6 +209,8 @@ pub struct BacktestConfig {
     /// Maximum premium above the current ask on simulated market buys.
     #[serde(default = "default_protection")]
     pub buy_protection_bps: Decimal,
+    #[serde(default)]
+    pub cancel_latency_ns: i64,
     pub risk: RiskLimits,
     pub monte_carlo: Option<MonteCarloConfig>,
 }
@@ -222,6 +228,7 @@ impl Default for BacktestConfig {
             portfolio: PortfolioConfig::default(),
             execution: ExecutionConfig::default(),
             buy_protection_bps: default_protection(),
+            cancel_latency_ns: 0,
             risk: RiskLimits::default(),
             monte_carlo: Some(MonteCarloConfig {
                 seed: 42,
@@ -416,6 +423,11 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
                 self.portfolio.mark_to_market(view.sim_time_ns, mid)?;
             }
 
+            self.sim.advance_time(view.sim_time_ns);
+            for id in self.strategy.cancellations(view, self.sim.open_orders()) {
+                self.sim
+                    .request_cancel(id, view.sim_time_ns, self.cfg.cancel_latency_ns);
+            }
             let requests = self.strategy.on_event(view, &self.portfolio);
             for mut req in requests {
                 let ask = view.orderbook.best_ask().expect("mid requires ask").price;
@@ -473,7 +485,8 @@ pub fn run_backtest_stream<
             "invalid fee or market protection".into(),
         ));
     }
-    if cfg.execution.latency_ns < 0
+    if cfg.cancel_latency_ns < 0
+        || cfg.execution.latency_ns < 0
         || cfg.execution.extra_taker_slippage_bps < Decimal::ZERO
         || cfg.execution.extra_taker_slippage_bps >= Decimal::from(10000)
     {
