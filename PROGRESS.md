@@ -61,3 +61,4 @@ cargo bench -p quantforge-backtester --bench replay_bench -- --sample-size 10 --
 ## Milestone 2 in progress
 
 Backtests now reserve pending cash, fees and inventory. Three targeted tests passed for competing orders and IOC price protection. Configure the default 100 bps cap with `--buy-protection-bps`.
+Daily metrics now suppress short histories and report annualized return, volatility, Sharpe, Sortino, Calmar, 95% historical VaR and Expected Shortfall. Added fee-inclusive round trips, win rate and profit factor. All five risk tests passed.

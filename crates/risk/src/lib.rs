@@ -1,6 +1,8 @@
 //! Pre-trade risk guardrails, quantitative performance metrics, walk-forward
 //! window splitting, stress-test scenarios, and seeded Monte Carlo analysis.
 
+mod performance;
+pub use performance::{DailyRisk, RoundTrips};
 use quantforge_execution_simulator::{OrderRequest, OrderSide};
 use quantforge_portfolio::{EquityPoint, Portfolio};
 use rand::Rng;
@@ -109,6 +111,8 @@ impl RiskManager {
 /// Summary quantitative performance metrics computed from a finished backtest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PerformanceMetrics {
+    pub daily: DailyRisk,
+    pub round_trips: RoundTrips,
     pub initial_equity_usd: Decimal,
     pub final_equity_usd: Decimal,
     pub total_return_pct: Decimal,
@@ -153,11 +157,14 @@ pub fn compute_metrics(portfolio: &Portfolio) -> PerformanceMetrics {
     let turnover_ratio = portfolio.gross_notional_traded_usd() / initial;
 
     let (time_in_market, avg_exp_pct, max_exp_pct) = compute_exposure_stats(curve);
-    let ann_factor = estimate_periods_per_year(curve);
-    let returns = period_returns(curve);
-    let (sharpe_ratio, sortino_ratio) = compute_sharpe_sortino(&returns, ann_factor);
-
+    let daily = DailyRisk::from_curve(curve);
     PerformanceMetrics {
+        sharpe_ratio: daily.sharpe,
+        sortino_ratio: daily.sortino,
+        return_observations: daily.complete_days,
+        annualization_periods_per_year: 365.0,
+        daily,
+        round_trips: RoundTrips::from_fills(portfolio.fills()),
         initial_equity_usd: initial,
         final_equity_usd: final_eq,
         total_return_pct,
@@ -172,10 +179,6 @@ pub fn compute_metrics(portfolio: &Portfolio) -> PerformanceMetrics {
         time_in_market_fraction: time_in_market,
         avg_gross_exposure_pct: avg_exp_pct,
         max_gross_exposure_pct: max_exp_pct,
-        sharpe_ratio,
-        sortino_ratio,
-        return_observations: returns.len(),
-        annualization_periods_per_year: ann_factor,
     }
 }
 
@@ -203,24 +206,6 @@ fn compute_exposure_stats(curve: &[EquityPoint]) -> (f64, f64, f64) {
         sum_pct / curve.len() as f64,
         max_pct,
     )
-}
-
-fn estimate_periods_per_year(curve: &[EquityPoint]) -> f64 {
-    const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 3600.0;
-    if curve.len() < 2 {
-        return 0.0;
-    }
-    let elapsed_ns =
-        (curve.last().unwrap().timestamp_ns - curve.first().unwrap().timestamp_ns) as f64;
-    if elapsed_ns <= 0.0 {
-        return 0.0;
-    }
-    let avg_dt_secs = (elapsed_ns / 1e9) / ((curve.len() - 1) as f64);
-    if avg_dt_secs <= 0.0 {
-        0.0
-    } else {
-        SECONDS_PER_YEAR / avg_dt_secs
-    }
 }
 
 fn period_returns(curve: &[EquityPoint]) -> Vec<f64> {
