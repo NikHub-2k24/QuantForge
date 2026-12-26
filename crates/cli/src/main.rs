@@ -36,6 +36,11 @@ enum StrategyArg {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Measure a daily price or equity series without simulating trades.
+    DailyRisk {
+        #[arg(long)]
+        input: PathBuf,
+    },
     /// Record live read-only public Spot WebSocket v2 data from Kraken.
     Record {
         #[arg(long, default_value = "BTC/USD")]
@@ -121,6 +126,25 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
+        Commands::DailyRisk { input } => {
+            let rows: Vec<(chrono::NaiveDate, String)> =
+                serde_json::from_reader(std::fs::File::open(input)?)?;
+            let closes = rows
+                .into_iter()
+                .map(|(day, value)| Ok((day, Decimal::from_str_exact(&value)?)))
+                .collect::<Result<Vec<_>>>()?;
+            if closes.len() < 2
+                || closes
+                    .windows(2)
+                    .any(|pair| pair[0].0.succ_opt() != Some(pair[1].0))
+            {
+                bail!("expected contiguous increasing calendar dates");
+            }
+            let values = closes.iter().map(|(_, v)| *v).collect::<Vec<_>>();
+            let metrics = quantforge_risk::DailyRisk::from_daily_closes(&values)
+                .context("expected positive daily values")?;
+            println!("{}", serde_json::to_string_pretty(&metrics)?);
+        }
         Commands::Record {
             symbol,
             depth,

@@ -917,10 +917,12 @@ name = "quantforge-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "quantforge-backtester",
  "quantforge-event-engine",
  "quantforge-market-data",
+ "quantforge-risk",
  "quantforge-storage",
  "rust_decimal",
  "serde_json",

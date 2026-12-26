@@ -58,6 +58,14 @@ impl DailyRisk {
         Self::from_closes(&closes)
     }
 
+    /// Input must already be sampled at contiguous daily intervals.
+    pub fn from_daily_closes(closes: &[Decimal]) -> Option<Self> {
+        if closes.len() < 2 || closes.iter().any(|x| *x <= Decimal::ZERO) {
+            return None;
+        }
+        Some(Self::from_closes(closes))
+    }
+
     fn from_closes(closes: &[Decimal]) -> Self {
         let n = closes.len() - 1;
         let mut metrics = Self {
