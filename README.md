@@ -1,1 +1,32 @@
 # QuantForge
+
+QuantForge records public Kraken Spot WebSocket v2 events and replays a single instrument through a Rust Level 2 order book and simulated execution engine. It has no trading credentials or live order routing. The included BTC/USD dataset is synthetic. Its returns are useful for testing software only.
+
+## Cloud quick start
+
+Use the existing `feat/milestone-1-core-engine` checkout in Codex Cloud. The workspace requires Rust 1.88+ and limits Cargo to two jobs. With Rust installed under /workspace, run the following from the repository root.
+
+```bash
+export CARGO_HOME=/workspace/.cargo RUSTUP_HOME=/workspace/.rustup
+export PATH="$CARGO_HOME/bin:$PATH" CARGO_PROFILE_DEV_DEBUG=0
+bash scripts/setup.sh --core-only
+cargo build --release
+python3 scripts/verify_offline.py
+q=target/release/quantforge
+"$q" generate-fixture --output data/offline.jsonl --seed 42 --steps 400
+"$q" inspect --input data/offline.jsonl --strict
+"$q" replay --input data/offline.jsonl --strategy ma-cross --output-dir data/reports --verify-determinism
+```
+
+Use `--strategy buy-and-hold` for the second baseline. Replay defaults to unpaced processing. Set `--speed 1` for real time or a positive integer multiplier for faster playback. The verification pass always runs unpaced. JSON reports and equity CSVs are written under the output directory. Use separate paths for separate experiments. Existing files at output paths are overwritten.
+
+## Public recording
+
+On a cloud host with public Kraken DNS and WebSocket access, choose a fresh output path.
+
+```bash
+target/release/quantforge record --symbol BTC/USD --depth 10 --duration-secs 15 --output data/live.jsonl &&
+target/release/quantforge inspect --input data/live.jsonl --depth 10 --strict
+```
+
+Match the recording depth on replay. Keep the adjacent SHA-256 file. A status-only recording fails the CLI check. Review disconnects and invalidations before using a capture. See [validation and resumption](PROGRESS.md), [architecture and financial conventions](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
