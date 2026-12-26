@@ -1,11 +1,7 @@
-//! HTTP API crate for QuantForge (Axum service planned for Milestone 2+).
-//!
-//! Milestone 1 focuses strictly on the core market data recorder, validated
-//! order book, deterministic replay engine, execution simulator, and backtester.
+//! Read-only research service metadata.
 
 use serde::{Deserialize, Serialize};
 
-/// Static health/version descriptor to be exposed by the Axum API in Milestone 2.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiStatus {
     pub service: &'static str,
@@ -19,7 +15,7 @@ impl Default for ApiStatus {
         Self {
             service: "quantforge-api",
             version: env!("CARGO_PKG_VERSION"),
-            milestone: "milestone-1-scaffold",
+            milestone: "milestone-5",
             trading_enabled: false,
         }
     }

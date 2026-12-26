@@ -7,3 +7,11 @@ rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
+axum = "0.8"
+tokio.workspace = true
+serde_json.workspace = true
+quantforge-backtester.workspace = true
+quantforge-storage.workspace = true
+quantforge-market-data.workspace = true
+quantforge-orderbook.workspace = true
+rust_decimal.workspace = true
