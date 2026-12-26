@@ -86,3 +86,9 @@ Next.js proxies same-origin /api requests to Axum on loopback port 8787. GET /ap
 GET /api/book returns the latest synchronized public Kraken snapshot or null when disabled, disconnected or older than ten seconds. The recorder runs independently of replay. The client polls once per second.
 
 POST /api/backtest accepts the JSON fields shown in dashboard/smoke.mjs. Two blocking worker permits bound CPU concurrency. Clients cannot submit code, filenames or exchange orders. Each request creates fresh strategy and portfolio state. The response includes the native report and equity curve. The browser retains the raw response for export to avoid losing timestamp precision. Display-only extra slippage reverses the default taker price multiplier against filled notional. It is already reflected in P&L. Spread and depth impact remain embedded in fill prices.
+
+## Release resource model
+
+The API validates the complete input before opening its listener. During replay serialization it holds one expanded depth frame at a time alongside the bounded event vector and output buffer. Responses share the immutable byte buffer. The browser still parses the full payload. Backtest workers each retain a separate portfolio, fills and curve. The event cap and worker permits bound counts, not exact bytes. Large recordings belong in the streaming CLI workflow.
+
+The packaged source identifies its Git commit in the tar header. The package contains lockfiles for Rust and Node. Python dependencies use compatibility ranges, except for pinned DuckDB. Record the resolved Python environment when reproducing experiments.

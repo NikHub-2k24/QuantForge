@@ -1,6 +1,6 @@
 # QuantForge development progress
 
-**Milestones 1–5 are functionally complete.** See [Milestone 5 validation](#milestone-5-validation). Next is optimization and release preparation.
+**Milestones 1–6 are functionally complete.** See [Milestone 6 validation](#milestone-6-validation) and [release instructions](RELEASE.md).
 
 ## Milestone 1 recovery
 
@@ -141,3 +141,31 @@ Two runs of `python scripts/research_demo.py` produced byte-identical JSON. On 6
 The [dashboard quickstart](README.md#research-dashboard) covers restart and smoke testing. Formatting, strict workspace Clippy, 51 Rust tests, the Next.js production build and proxy smoke tests passed in the cloud. Chromium exercised live public Kraken depth, replay and pause, both strategies, selection and JSON download. Page width checks passed at 390 and 1440 pixels. On the synthetic fixture at 50% allocation, 26 bp taker fee and zero latency and extra slippage, MA 5/16 returned −$497.44 across four fills and buy-and-hold returned −$129.89 on one fill. These are regression examples only.
 
 Known limits include in-memory replay and comparisons, BTC/USD depth 10, two native strategies and private single-user access. The SDK remains necessary for Python callbacks. No dashboard load benchmark was performed. Milestone 6 should profile memory, latency and rendering before deployment.
+
+## Milestone 6 validation
+
+Release preparation targets a private, single-user cloud deployment. See [release and rollback instructions](RELEASE.md) and [changes](CHANGELOG.md). No registry upload, public deployment or real order routing is part of packaging.
+
+### API measurements
+
+Linux cloud workspace, two CPU quota, Rust 1.101.0, locked release build. Run `python3 scripts/profile_api.py` with port 8787 free. Seed 42 produced 4,243 synthetic events from 2,500 steps. Each endpoint had one warm-up followed by ten sequential requests over loopback. Peak memory is the server process's Linux VmHWM.
+
+| Revision | Startup to health | Peak KiB | Replay median | Backtest median |
+| --- | ---: | ---: | ---: | ---: |
+| 0211eb1 baseline | 388 ms | 136,176 | 1.74 ms | 52.77 ms |
+| acea6d7 incremental serialization | 73 ms | 16,196 | 1.55 ms | 38.28 ms |
+| 1b9b99f dependency update | 63 ms | 16,020 | 1.43 ms | 40.68 ms |
+
+Replay and backtest SHA-256 digests matched across all runs. The incremental change reduced measured peak memory by 88%. A repeat measured 16,100 KiB. Cloud scheduling and background work varied, so use the timings as observations only. This was a sequential service test. Concurrent load and browser memory remain unmeasured.
+
+### Release checks
+
+Revision 1b9b99f passed locked release compilation, strict all-feature Clippy, 51 Rust tests, six installed-wheel integrations and offline accounting and corruption checks. Verified storage round trips on 687 synthetic events and public Kraken recordings of 811 and 167 events. The first CI pass exposed Windows newline conversion and Rust advisories. Enforcing LF on fixture bytes preserved the digest. PyO3 0.29.3 and Parquet 60.3.0 replaced the affected dependencies and removed Thrift and paste. The chrono maintenance warning remains a follow-up. All 252 Cargo metadata entries declared licenses. See the [dependency review](RELEASE.md#licensing-and-redistribution).
+
+Criterion on 1b9b99f measured 204.59 thousand CRC-checked updates/s, 156.51 MiB/s for JSONL decoding with SHA-256, 353.66 thousand validated replay events/s and 162.20 thousand MA backtest events/s with bootstrap disabled. These are central estimates on synthetic workloads. Reproduce with the following command.
+
+```bash
+cargo bench --locked -p quantforge-backtester --bench replay_bench -- --sample-size 20 --warm-up-time 1 --measurement-time 3
+```
+
+[Hosted checks on 1b9b99f](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51962750220) covered Linux and Windows workspace tests, offline replay, storage and wheel tests. The release job passed Rust, Python and npm audits and the Next.js production smoke test.
