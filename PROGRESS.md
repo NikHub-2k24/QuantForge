@@ -1,4 +1,8 @@
-# Milestone 1 recovery
+# QuantForge development progress
+
+**Milestones 1–3 are functionally complete.** See [Milestone 3 validation](#milestone-3-validation) for the latest measurements. The next milestone is the research SDK.
+
+## Milestone 1 recovery
 
 **Milestone 1 passed offline and live Kraken validation.** Work continued from 6ae1279 on feat/milestone-1-core-engine. The proxy-enabled recorder is at c1d6b71. All compilation and measurements ran in Codex Cloud on Linux, with two CPU cores, 8 GiB RAM, two Cargo jobs and Rust 1.101.0.
 
@@ -10,7 +14,7 @@ The pushed baseline contained 11 crates, CI for Ubuntu and Windows, Criterion, K
 - storage and event-engine implement JSONL streaming, symbol and source checks, contiguous strict sequence validation, nondecreasing receipt time, optional pacing and book invalidation. Strict CLI commands require finalized SHA-256 sidecars.
 - execution-simulator and backtester implement market and limit simulation, cancellation, latency, liquidity tracking, passive queues and two strategies. Added slippage price protection, cancellation across gaps and final passive fill marking. Unbookable fills abort reports.
 - portfolio and risk contain working weighted-cost accounting, basic limits and partial analytics, stress parameters, chronological split helpers and seeded bootstrap. Advanced research and risk work remains in [Milestone 2 and later](ROADMAP.md).
-- cli implements record, generate-fixture, inspect and replay. api and python-bindings are scaffolds. No HTTP service, Python SDK, Parquet, DuckDB or dashboard is present.
+- cli implements record, generate-fixture, inspect and replay. api and python-bindings are scaffolds. Milestone 3 added pack, unpack, Parquet and DuckDB. The HTTP service, Python SDK and dashboard are still pending.
 
 ## Verification
 
@@ -38,7 +42,7 @@ Replay averaged 2.94 µs/event from batch time. This is not a tail-latency estim
 ## Known limitations and next steps
 
 1. The initial DNS and proxy failures were resolved by granting ws.kraken.com and docs.kraken.com on the running cloud instance and using HTTP CONNECT with verified TLS. The official checksum guide confirmed the top-ten rule and reference CRC. A 15-second public BTC/USD capture produced 811 events including one snapshot, 778 updates and 30 trades. All 779 book checksums also matched an independent Python Decimal and zlib reconstruction. Both simulated strategies replayed byte-for-byte. SHA-256 was `7daa747dc33767c287e311ef6488ebbb2cd5122aa3568ae13536645b3e085065`. Captures remain in ignored cloud storage.
-2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. Configurable memory limits and out-of-core analytics remain open. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
+2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. The storage batch, replay event and DuckDB memory budgets are documented in ARCHITECTURE.md. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
 3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. See the Milestone 2 validation below. See [assumptions](ARCHITECTURE.md).
 
 ## Resume in Codex Cloud
@@ -79,12 +83,47 @@ The release daily-risk command at 1070e87 passed 28 comparisons against independ
 
 Kraken WS returned ten daily candles and the published cloud policy denied api.kraken.com. For the independent research check, the source was Coin Metrics, Inc., [Community BTC archive](https://github.com/coinmetrics/data/blob/f1a36afb962731c387bb03982758ab0103063da5/csv/btc.csv), time and PriceUSD columns, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Source CSV SHA-256 was `06495ff8e643432e6948b7b4686ce44fc106217287dabdc1b38351d9ddec46c3`. No dataset is bundled. Use appropriately licensed data for commercial work.
 
-This completes the functional execution, accounting and risk checks for Milestone 2. The historical cross-check validates formulas only. Queue position and market impact remain model assumptions without empirical execution calibration. Next development is Milestone 3 storage, beginning with lossless JSONL to Parquet round trips.
+This completes the functional execution, accounting and risk checks for Milestone 2. The historical cross-check validates formulas only. Queue position and market impact remain model assumptions without empirical execution calibration.
 
-## Milestone 3 in progress
+## Milestone 3 validation
 
-Cloud checkout started at 19442f0. Added Rust Parquet with Snappy and a pinned Python DuckDB dependency for analytical queries. Next validate partitioned conversion, bounded replay input, corruption rejection and measured storage performance.
+Code revision 88135e4 on feat/milestone-1-core-engine passed formatting, strict all-target Clippy, 49 Rust tests, release compilation and offline accounting checks in Codex Cloud. Native Parquet 56.2.1 uses Snappy. Analytical queries use Python DuckDB 1.4.4. Python is optional for the Rust CLI.
+[GitHub Actions run 51957094442](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51957094442) passed on Ubuntu and Windows, including the new storage verification step.
 
-A 687-event fixture converted to Snappy Parquet, passed direct strict inspection and restored byte-for-byte. The CLI now accepts a dataset directory for replay, records the input fingerprint and can enforce an event budget. Multiday, corruption and release checks pending.
+Both saved Kraken captures (811 and 167 events), the tracked fixture (687 events) and a two-day synthetic stress log (13,740 events, 14 files at 1 MiB) passed the following checks.
 
-DuckDB daily summaries and one-minute OHLCV queries passed independent checks on synthetic and captured Kraken logs. A two-day 13,740-event stress log split into 14 files with a 1 MiB batch. Restored bytes, repeated replay, date pruning, 40 candles and corruption checks passed. Added explicit strategy parameters to reports and moved portfolio histories without cloning them.
+- JSONL to Parquet to JSONL restored the original bytes. Both built-in strategies produced identical JSON reports and equity CSVs across formats. Reports include input digest, resolved settings, strategy parameters and package version.
+- DuckDB date counts, OHLC, volumes and trade counts matched an independent Python Decimal calculation. Filtering to the first UTC day matched the corresponding full summary.
+- Corrupt partitions failed both Rust inspection and DuckDB queries. Missing files, changed manifests, sequence order across midnight, failed publication, replay budget exhaustion and overwrite protection have regression coverage.
+
+### Storage benchmark
+
+Single wall-clock runs on the two-core Linux cloud host with 8 GiB RAM. The benchmark reuses synthetic prices with distinct sequences, times and trade IDs. Timings exclude generation, include process startup and verification, and depend on the filesystem cache. Size includes manifests and excludes the JSONL sidecar. The benchmark samples Linux VmHWM about every millisecond. Peak estimates can miss late allocations.
+
+| Measure | 128 synthetic sessions | 512 synthetic sessions |
+| --- | ---: | ---: |
+| Events | 87,936 | 351,744 |
+| Receipt days / files | 8 / 24 | 32 / 96 |
+| JSONL bytes | 88,116,784 | 352,846,993 |
+| Dataset bytes | 22,870,098 | 91,532,017 |
+| Pack including preflight and round trip | 1.718 s | 7.575 s |
+| Pack sampled peak RSS | 18,512 KiB | 18,756 KiB |
+| Strict JSONL inspection | 0.757 s | 3.250 s |
+| Strict Parquet inspection | 0.918 s | 3.732 s |
+| Strict Parquet sampled peak RSS | 9,968 KiB | 10,140 KiB |
+| DuckDB full summary | 0.130 s | 0.303 s |
+| DuckDB one-day summary | 0.105 s | 0.108 s |
+| DuckDB minute candles | 0.447 s | 1.791 s |
+| Restore | 0.344 s | 3.001 s |
+
+The larger dataset used 74.1% less disk space. Full Parquet inspection was slower because it checks file hashes and decodes embedded event JSON. Partition selection helps date-scoped analytics. The benchmark does not establish backtest memory usage or compression ratios for live feeds.
+
+Reproduce after the [cloud setup](README.md#historical-storage-and-duckdb) with a 4 MiB batch and a 64 MiB DuckDB budget.
+
+```bash
+.venv/bin/python scripts/verify_storage.py fixtures/synthetic_btcusd.jsonl
+.venv/bin/python scripts/profile_storage.py --sessions 128
+.venv/bin/python scripts/profile_storage.py --sessions 512
+```
+
+No raw recordings or build products are committed. Keep the digest and manifest with each dataset. Longer retention, concurrent ingestion, arbitrary resumption inside a partition and persistent calibration of execution models remain outside this milestone.

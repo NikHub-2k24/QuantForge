@@ -70,3 +70,32 @@ These illustrative rates do not represent a verified Kraken fee schedule. The CL
 Run `target/release/quantforge daily-risk --input data/daily.json` on an ascending JSON array of UTC calendar dates and positive decimal strings. For example, `[["2024-02-28","100"],["2024-02-29","101"]]` covers one day. Missing dates, duplicate dates, reversals and nonpositive values fail validation. The command prints JSON to standard output. Short series yield null estimates under the [minimum history rules](ARCHITECTURE.md).
 
 For independently licensed data in a CSV with `time` (YYYY-MM-DD) and `PriceUSD`, run `python3 scripts/verify_daily.py data/btc.csv`. It checks the full 2020–2025 series and three nonoverlapping two-year windows against Python Decimal. The script makes no network requests. Price series describe asset risk and exclude trading costs and execution.
+
+## Historical storage and DuckDB
+
+The Rust CLI reads either a finalized JSONL file or a QuantForge dataset directory. A dataset contains one ordered recording, partitioned by venue, symbol and UTC receipt date. Each capture needs its own new output directory. No Python dependency is required for packing, inspection, replay or restoration.
+
+```bash
+cargo build --release --locked
+q=target/release/quantforge
+"$q" pack --input fixtures/synthetic_btcusd.jsonl --output data/example --batch-mib 4
+"$q" inspect --input data/example --strict
+"$q" replay --input data/example --strategy ma-cross --max-events 100000 --output-dir data/example-reports
+"$q" unpack --input data/example --output data/recovered.jsonl
+cmp fixtures/synthetic_btcusd.jsonl data/recovered.jsonl
+```
+
+Use the original `--depth` for pack, inspect and replay (default 10). Pass the directory containing manifest.json. Individual shards can start mid-book and are unsuitable for standalone replay. `pack` expects one header and one event per line, with no blank lines. Pack and unpack refuse existing output paths.
+
+For analytical queries in the cloud workspace, install the pinned DuckDB wheel in a virtual environment.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: -r scripts/requirements-storage.txt
+.venv/bin/python scripts/query_dataset.py data/example summary
+.venv/bin/python scripts/query_dataset.py data/example candles --start 2026-01-01 --end 2026-01-02 --memory-mib 64
+.venv/bin/python scripts/verify_storage.py fixtures/synthetic_btcusd.jsonl
+.venv/bin/python scripts/profile_storage.py --sessions 128
+```
+
+Both queries emit CSV with source, instrument and dataset fingerprint. Date filters use UTC receipt days with inclusive start and exclusive end. Summary counts events by type. Candles aggregate observed or synthetic trade prints per minute, with no invented prices in empty minutes. Neither query includes simulated fills. See [storage details](ARCHITECTURE.md) for memory controls, integrity and schema, and [measured results](PROGRESS.md) for tradeoffs.

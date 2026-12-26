@@ -36,3 +36,31 @@ Fee tiers use ascending positive USD thresholds. Each simulated fill uses the hi
 For displayed level quantity Q, previously consumed quantity C and proposed fill q, the additional adverse impact in bps is impact_bps × (C + q/2) / Q. Add it to fixed slippage before applying the buy or sell multiplier. Round buys up and sells down to the venue tick. If the adjusted level breaches the limit, stop the sweep without consuming that slice. The model does not optimize a smaller slice at the same price. This is a sensitivity assumption with no persistent effect on historical quotes and no empirical impact calibration. Maker fills remain at the resting limit.
 
 The daily-risk CLI accepts already sampled observations. Calendar validation precedes numerical evaluation, including leap days. The first price establishes the starting value, so N closes give N − 1 returns. Each validation window resets the starting value and drawdown peak. Neither order-book state nor simulated fills are inferred from daily prices.
+
+## Historical storage v1
+
+A dataset represents one finalized single-symbol stream. The pack command first runs strict sequence and book checks against the required SHA-256 sidecar. It rereads the input into bounded batches, checks that the source digest still matches, then verifies the decoded Parquet bytes before publishing a sibling staging directory by rename. This adds sequential reads to conversion. A process interruption can leave an unpublished temporary directory. Keep reports outside the dataset. There is no append or concurrent writer protocol.
+
+The manifest records schema and package versions, original header bytes as UTF-8, source digest, depth, batch budget, total rows and ordered parts. Each part includes a relative path, SHA-256, byte count, first sequence and row count. Manifest and part hashes detect accidental damage. They do not authenticate untrusted publishers. The original source digest should be retained independently.
+
+Paths follow `venue=kraken/instrument=BTC%2FUSD/date=YYYY-MM-DD/part-00000000.parquet`. Date means local receipt time in UTC. A backward clock jump can revisit a date. Replay follows manifest order instead of sorting filenames or receipt timestamps. Each Snappy file holds one row group.
+
+| Column | Type | Convention |
+| --- | --- | --- |
+| seq | INT64 | Positive, contiguous from 1 |
+| receipt_ns | INT64 | UTC Unix nanoseconds |
+| exchange_ns | nullable INT64 | Null when absent |
+| kind | UTF-8 | Canonical payload discriminator |
+| trade_price, trade_qty, trade_side | nullable UTF-8 | Exact decimal text and aggressor side on trades |
+| event_json | UTF-8 | Original event including its line ending, authoritative for replay |
+
+Native reads verify each file before decoding its event column. The final digest covers the exact recovered header and rows. Always exhaust the reader before trusting results. Unpack regenerates the digest sidecar with the new filename. DuckDB verifies the manifest and selected files before column scans. A filtered query makes no integrity claim about other dates. Only listed files participate. For custom SQL, project the analytical columns and order by seq within a single dataset. Sequence numbers restart across captures.
+
+Trade candles group by UTC receipt minute. Open and close follow minimum and maximum sequence in each bucket. High and low are extreme prices. Volume sums base quantity, and taker buy volume sums the buy subset. Decimal(38,18) is used in SQL. Inputs with over 18 fractional digits fail candle conversion to avoid silent rounding. Raw JSON remains lossless.
+
+### Resource controls
+
+- Rust JSONL records including header are limited to 4 MiB each. Pack flushes at a date change, 65,536 events or the configured raw-byte batch limit (1–256 MiB, default 8). A single event exceeding the selected batch is rejected. Manifest size is limited to 32 MiB. The manifest grows with file count.
+- Replay and inspect project only the original event column in 128-row batches. Decoded pages, compression, file metadata and heap allocations add overhead. Batches bound working units, not process RSS.
+- Strategy runs retain fills, equity and seen trade identifiers. Use replay `--max-events` to fail before exceeding an event budget without publishing a truncated report. No default history cap is imposed. Finished portfolio histories transfer to the report without cloning. Reports include the input SHA-256, engine package version, strategy parameters, execution settings, risk configuration, RNG settings and replay statistics. Record the Git revision with experiments for exact source identification.
+- DuckDB uses one thread, a configurable buffer budget (128 MiB default, 32 MiB minimum), temporary spill space and 512-row output batches. The Python runtime and some query allocations are outside DuckDB's budget.
