@@ -425,7 +425,12 @@ impl<S: Strategy> BacktestDriver<'_, S> {
         }
         let held = self.reservations();
         let position = self.portfolio.position_qty();
-        let limit = self.cfg.risk.max_position_base;
+        // Independent one-order checks miss exposure added by split orders.
+        // Bound each side separately, since opposite orders may never fill.
+        let mut limit = self.cfg.risk.max_position_base;
+        if self.portfolio.max_drawdown_pct() >= self.cfg.risk.max_drawdown_pct {
+            limit = limit.min(position.abs());
+        }
         match req.side {
             OrderSide::Buy => {
                 let Some(price) = req.limit_price else {
@@ -460,6 +465,13 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
             self.sim.invalidate_book();
             return Ok(());
         }
+        // No fill may enter the ledger without a contemporaneous equity mark.
+        let Some(mid) = view.orderbook.mid_price() else {
+            return Err(BacktestError::Replay(format!(
+                "expected a two-sided book at sequence {}",
+                view.seq
+            )));
+        };
         let mut fills = Vec::new();
         match &view.event.payload {
             EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. } => {
@@ -478,44 +490,42 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
         }
 
         // Mark portfolio to market on synchronized L2 mid-price.
-        if let Some(mid) = view.orderbook.mid_price() {
-            if traded
-                || matches!(
-                    view.event.payload,
-                    EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
-                )
-            {
-                self.portfolio.mark_to_market(view.sim_time_ns, mid)?;
-            }
+        if traded
+            || matches!(
+                view.event.payload,
+                EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
+            )
+        {
+            self.portfolio.mark_to_market(view.sim_time_ns, mid)?;
+        }
 
-            self.sim.advance_time(view.sim_time_ns);
-            let (cancellations, requests) = self
-                .strategy
-                .decide(view, &self.portfolio, self.sim.open_orders())
-                .map_err(BacktestError::Strategy)?;
-            for id in cancellations {
-                self.sim
-                    .request_cancel(id, view.sim_time_ns, self.cfg.cancel_latency_ns);
-            }
+        self.sim.advance_time(view.sim_time_ns);
+        let (cancellations, requests) = self
+            .strategy
+            .decide(view, &self.portfolio, self.sim.open_orders())
+            .map_err(BacktestError::Strategy)?;
+        for id in cancellations {
+            self.sim
+                .request_cancel(id, view.sim_time_ns, self.cfg.cancel_latency_ns);
+        }
 
-            for mut req in requests {
-                let ask = view.orderbook.best_ask().expect("mid requires ask").price;
-                if !self.can_fund(&mut req, ask) {
+        for mut req in requests {
+            let ask = view.orderbook.best_ask().expect("mid requires ask").price;
+            if !self.can_fund(&mut req, ask) {
+                self.risk_rejected_orders += 1;
+                continue;
+            }
+            match self.risk.check_order(&req, mid, &self.portfolio) {
+                RiskDecision::Approved => match self.sim.submit_with_reference(
+                    req,
+                    view.sim_time_ns,
+                    view.orderbook.best_bid().map(|b| b.price),
+                ) {
+                    Ok(_) => self.orders_submitted += 1,
+                    Err(_) => self.submission_errors += 1,
+                },
+                RiskDecision::Rejected { .. } => {
                     self.risk_rejected_orders += 1;
-                    continue;
-                }
-                match self.risk.check_order(&req, mid, &self.portfolio) {
-                    RiskDecision::Approved => match self.sim.submit_with_reference(
-                        req,
-                        view.sim_time_ns,
-                        view.orderbook.best_bid().map(|b| b.price),
-                    ) {
-                        Ok(_) => self.orders_submitted += 1,
-                        Err(_) => self.submission_errors += 1,
-                    },
-                    RiskDecision::Rejected { .. } => {
-                        self.risk_rejected_orders += 1;
-                    }
                 }
             }
         }
@@ -775,6 +785,24 @@ mod tests {
     }
 
     #[test]
+    fn one_sided_book_cannot_execute_without_a_portfolio_mark() {
+        use quantforge_orderbook::{PriceLevel, compute_kraken_checksum_from_levels};
+        let mut events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
+        let asks = vec![PriceLevel::new(Decimal::from(90000), Decimal::ONE)];
+        let checksum = Some(compute_kraken_checksum_from_levels(&[], &asks));
+        events[1].payload = EventPayload::BookSnapshot {
+            depth: 10,
+            bids: vec![],
+            asks,
+            checksum,
+        };
+        let mut cfg = BacktestConfig::default();
+        cfg.execution.latency_ns = 0;
+        let result = run_backtest(&events[..2], &cfg, &mut CompetingOrders);
+        assert!(matches!(result, Err(BacktestError::Replay(ref msg)) if msg.contains("two-sided")));
+    }
+
+    #[test]
     fn pending_cash_includes_fees_and_cannot_be_spent_twice() {
         let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
         let cfg = BacktestConfig::default();
@@ -789,6 +817,35 @@ mod tests {
                 * rust_decimal_macros::dec!(0.6)
                 * rust_decimal_macros::dec!(1.0026)
         );
+    }
+
+    #[test]
+    fn drawdown_limit_counts_pending_same_side_orders() {
+        struct SplitExit;
+        impl super::Strategy for SplitExit {
+            fn name(&self) -> &str {
+                "split-exit"
+            }
+            fn on_event(&mut self, v: &MarketView<'_>, p: &Portfolio) -> Vec<OrderRequest> {
+                let mut orders = super::Strategy::on_event(&mut CompetingOrders, v, p);
+                if v.seq == 2 && !orders.is_empty() {
+                    orders.push(orders[0].clone());
+                }
+                orders
+            }
+        }
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
+        let mut cfg = BacktestConfig::default();
+        cfg.portfolio.allow_short = true;
+        cfg.risk.allow_short = true;
+        cfg.risk.max_drawdown_pct = Decimal::new(1, 4);
+        let run = run_backtest(&events[..2], &cfg, &mut SplitExit).unwrap();
+        let pos = run.equity_curve.last().unwrap().position_qty;
+        assert!(
+            pos > Decimal::ZERO && run.report.metrics.max_drawdown_pct >= cfg.risk.max_drawdown_pct
+        );
+        let sells = run.report.execution_summary.pending_sell_qty;
+        assert_eq!(sells, pos * Decimal::TWO);
     }
 
     #[test]
