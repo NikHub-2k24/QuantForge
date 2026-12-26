@@ -1,10 +1,5 @@
-type Level = { price: string; qty: string };
-export type Frame = {
-  time: number;
-  trade: string | null;
-  bids: Level[];
-  asks: Level[];
-};
+import type { Candle, Frame, Level } from "./bars";
+export { bars, type Frame } from "./bars";
 export const fmt = (n: unknown, d = 2) =>
   n == null
     ? "—"
@@ -13,23 +8,6 @@ export const fmt = (n: unknown, d = 2) =>
         maximumFractionDigits: d,
       });
 export const clock = (t: number) => new Date(t).toISOString().slice(11, 23);
-type Candle = { o: number; c: number; h: number; l: number; t: number };
-export function bars(frames: Frame[], seconds: number) {
-  const bins: Candle[] = [];
-  for (const f of frames) {
-    if (!f.trade) continue;
-    const t = Math.floor(f.time / (seconds * 1000)) * seconds * 1000,
-      p = Number(f.trade),
-      b = bins.at(-1);
-    if (!b || b.t !== t) bins.push({ t, o: p, h: p, l: p, c: p });
-    else {
-      b.c = p;
-      b.h = Math.max(b.h, p);
-      b.l = Math.min(b.l, p);
-    }
-  }
-  return bins.slice(-100);
-}
 export function Plot({
   data,
   down = false,

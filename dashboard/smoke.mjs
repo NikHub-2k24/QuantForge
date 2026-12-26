@@ -26,3 +26,17 @@ for (const strategy of ["cross", "hold"]) {
   assert.ok(report.fills.every((f) => f.origin === "simulated_model"));
 }
 console.log("Verified replay, validation and both simulations through Next.js");
+
+// A late trade belongs in its original UTC candle, only once received.
+const { bars } = await import("./app/bars.ts");
+const frames = [
+  { time: 800, trade: "102" },
+  { time: 1000, trade: "103" },
+  { time: 300, trade: "99" },
+  { time: 800, trade: "100" },
+];
+assert.equal(bars(frames.slice(0, 2), 1)[0].o, 102);
+assert.deepEqual(bars(frames, 1), [
+  { t: 0, o: 99, h: 102, l: 99, c: 100 },
+  { t: 1000, o: 103, h: 103, l: 103, c: 103 },
+]);
