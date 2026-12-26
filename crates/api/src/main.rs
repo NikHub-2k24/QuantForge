@@ -9,6 +9,7 @@ use quantforge_api::ApiStatus;
 use quantforge_backtester::{
     BacktestConfig, BuyAndHoldStrategy, MovingAverageCrossoverStrategy, run_backtest,
 };
+use quantforge_event_engine::{EventHandler, MarketView, ReplayConfig, ReplayEngine};
 use quantforge_market_data::{
     EventPayload as P, KrakenRecorder, KrakenRecorderConfig, MarketEvent,
 };
@@ -36,7 +37,7 @@ struct Research {
 
 fn frame(book: &mut OrderBook, e: &MarketEvent) -> Result<Value, Error> {
     let ts = e.exchange_ts_ns;
-    let mut trade = None;
+
     match &e.payload {
         P::BookSnapshot {
             bids,
@@ -49,13 +50,39 @@ fn frame(book: &mut OrderBook, e: &MarketEvent) -> Result<Value, Error> {
             asks,
             checksum,
         } => book.apply_update(bids, asks, *checksum, ts)?,
-        P::Trade(t) => trade = Some(t.price),
+
         P::BookInvalidated { .. } | P::ConnectionStatus { .. } => book.reset(),
         _ => {}
     }
-    Ok(
-        json!({"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":trade,"bids":book.top_bids(8),"asks":book.top_asks(8)}),
-    )
+    Ok(depth_view(book, e))
+}
+
+fn depth_view(book: &OrderBook, e: &MarketEvent) -> Value {
+    let trade = match &e.payload {
+        P::Trade(t) => Some(t.price),
+        _ => None,
+    };
+    json!({"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":trade,"bids":book.top_bids(8),"asks":book.top_asks(8)})
+}
+
+struct Frames<'a>(&'a mut Vec<u8>);
+impl EventHandler for Frames<'_> {
+    type Error = serde_json::Error;
+    fn on_market_event(&mut self, view: &MarketView<'_>) -> Result<(), Self::Error> {
+        if view.seq > 1 {
+            self.0.push(b',');
+        }
+        serde_json::to_writer(&mut *self.0, &depth_view(view.orderbook, view.event))
+    }
+}
+
+fn write_frames(events: &[MarketEvent], data: &mut Vec<u8>) -> Result<(), Error> {
+    ReplayEngine::new(ReplayConfig {
+        strict_book_validation: true,
+        ..Default::default()
+    })?
+    .replay(events, &mut Frames(data))?;
+    Ok(())
 }
 
 async fn feed(tx: watch::Sender<Live>) {
@@ -168,18 +195,12 @@ fn load(path: String, live: watch::Receiver<Live>) -> Result<Research, Error> {
         return Err("Dashboard accepts 1–10000 events".into());
     }
     let digest = reader.digest()?.to_string();
-    let mut book = OrderBook::new("BTC/USD", 10)?;
     // Serialize one depth frame at a time. Keep stable, sorted response keys.
     let mut data = Vec::new();
     data.extend_from_slice(br#"{"digest":"#);
     serde_json::to_writer(&mut data, &digest)?;
     data.extend_from_slice(br#","frames":["#);
-    for (i, event) in events.iter().enumerate() {
-        if i > 0 {
-            data.push(b',');
-        }
-        serde_json::to_writer(&mut data, &frame(&mut book, event)?)?;
-    }
+    write_frames(&events, &mut data)?;
     data.extend_from_slice(br#"],"header":"#);
     serde_json::to_writer(&mut data, &json!(header))?;
     data.push(b'}');
@@ -249,6 +270,15 @@ mod tests {
         let s = load(path.into(), watch::channel(None).1).unwrap();
         let v: Value = serde_json::from_slice(&s.replay).unwrap();
         assert_eq!(v["frames"].as_array().unwrap().len(), s.events.len());
+        let mut invalid = s.events[..2].to_vec();
+        invalid[1].seq += 1;
+        assert!(write_frames(&invalid, &mut vec![]).is_err());
+        if let P::BookSnapshot { checksum, .. } = &mut invalid[0].payload {
+            *checksum = None;
+        } else {
+            panic!("expected fixture snapshot");
+        }
+        assert!(write_frames(&invalid[..1], &mut vec![]).is_err());
         let params = |fast| Run {
             fast,
             slow: 16,

@@ -15,3 +15,4 @@ quantforge-storage.workspace = true
 quantforge-market-data.workspace = true
 quantforge-orderbook.workspace = true
 rust_decimal.workspace = true
+quantforge-event-engine.workspace = true
