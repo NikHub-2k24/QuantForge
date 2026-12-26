@@ -1,5 +1,7 @@
 # QuantForge
 
+[Deployment and source packaging](RELEASE.md) · [MIT license](LICENSE) · [Validation](PROGRESS.md)
+
 QuantForge records public Kraken Spot WebSocket v2 events and replays a single instrument through a Rust Level 2 order book and simulated execution engine. It has no trading credentials or live order routing. The included BTC/USD dataset is synthetic. Its returns are useful for testing software only.
 
 ## Cloud quick start
