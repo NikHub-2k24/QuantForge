@@ -1,5 +1,6 @@
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::State,
     http::StatusCode,
     routing::{get, post},
@@ -27,7 +28,7 @@ type Live = Option<(Instant, Value)>;
 #[derive(Clone)]
 struct Research {
     events: Arc<Vec<MarketEvent>>,
-    replay: Arc<String>,
+    replay: Bytes,
     digest: String,
     live: watch::Receiver<Live>,
     slots: Arc<Semaphore>,
@@ -168,11 +169,21 @@ fn load(path: String, live: watch::Receiver<Live>) -> Result<Research, Error> {
     }
     let digest = reader.digest()?.to_string();
     let mut book = OrderBook::new("BTC/USD", 10)?;
-    let frames = events
-        .iter()
-        .map(|e| frame(&mut book, e))
-        .collect::<Result<Vec<_>, _>>()?;
-    let replay = Arc::new(json!({"header":header,"frames":frames,"digest":digest}).to_string());
+    // Serialize one depth frame at a time. Keep stable, sorted response keys.
+    let mut data = Vec::new();
+    data.extend_from_slice(br#"{"digest":"#);
+    serde_json::to_writer(&mut data, &digest)?;
+    data.extend_from_slice(br#","frames":["#);
+    for (i, event) in events.iter().enumerate() {
+        if i > 0 {
+            data.push(b',');
+        }
+        serde_json::to_writer(&mut data, &frame(&mut book, event)?)?;
+    }
+    data.extend_from_slice(br#"],"header":"#);
+    serde_json::to_writer(&mut data, &json!(header))?;
+    data.push(b'}');
+    let replay = Bytes::from(data);
     Ok(Research {
         events: Arc::new(events),
         replay,
@@ -199,7 +210,7 @@ async fn main() -> Result<(), Error> {
             get(|State(s): State<Research>| async move {
                 (
                     [(axum::http::header::CONTENT_TYPE, "application/json")],
-                    s.replay.as_ref().clone(),
+                    s.replay,
                 )
             }),
         )
@@ -236,7 +247,7 @@ mod tests {
             "/../../fixtures/synthetic_btcusd.jsonl"
         );
         let s = load(path.into(), watch::channel(None).1).unwrap();
-        let v: Value = serde_json::from_str(&s.replay).unwrap();
+        let v: Value = serde_json::from_slice(&s.replay).unwrap();
         assert_eq!(v["frames"].as_array().unwrap().len(), s.events.len());
         let params = |fast| Run {
             fast,
