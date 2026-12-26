@@ -159,3 +159,26 @@ result = qf.backtest("fixtures/synthetic_btcusd.jsonl", EnterOnce)
 ```
 
 See [research assumptions](ARCHITECTURE.md#python-research-and-evaluation) for fold boundaries, callback semantics and statistical limitations.
+
+## Research dashboard
+
+Use two cloud terminals at the repository root. Start the loopback Axum service in one.
+
+```bash
+cargo run --locked -p quantforge-api
+```
+
+For optional public Kraken depth, prefix that command with `QF_LIVE=1`. To replace the synthetic replay, append `-- path/to/recording.jsonl` or a Parquet path. Use verified BTC/USD depth-10 recordings of up to 10,000 events. Restart and reload to change recordings.
+
+In the second terminal use Node 24.
+
+```bash
+cd dashboard
+npm ci
+npm run build
+npm start
+```
+
+The workspace runs at `http://127.0.0.1:3000/`. With the default fixture, run `node dashboard/smoke.mjs` from the repository root while both services run. Keep both ports private. There is no authentication.
+
+Replay advances by event at approximately 20 events per second. Candles show the most recent 100 populated UTC buckets of trade prices. Switching the order book to Kraken live changes only that panel. Each simulation uses the full recording, including when playback is paused. Compare MA crossover and buy-and-hold by changing inputs and running again. Inspect restores a run's parameters. Export the selected report and curve before reloading or exceeding eight runs. Missing risk ratios display a dash.

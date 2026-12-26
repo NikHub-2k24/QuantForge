@@ -1,6 +1,6 @@
 # QuantForge development progress
 
-**Milestones 1–4 are functionally complete.** See [Milestone 4 validation](#milestone-4-validation). Next up is the Axum service and Next.js dashboard.
+**Milestones 1–5 are functionally complete.** See [Milestone 5 validation](#milestone-5-validation). Next is optimization and release preparation.
 
 ## Milestone 1 recovery
 
@@ -14,7 +14,7 @@ The pushed baseline contained 11 crates, CI for Ubuntu and Windows, Criterion, K
 - storage and event-engine implement JSONL streaming, symbol and source checks, contiguous strict sequence validation, nondecreasing receipt time, optional pacing and book invalidation. Strict CLI commands require finalized SHA-256 sidecars.
 - execution-simulator and backtester implement market and limit simulation, cancellation, latency, liquidity tracking, passive queues and two strategies. Added slippage price protection, cancellation across gaps and final passive fill marking. Unbookable fills abort reports.
 - portfolio and risk contain working weighted-cost accounting, basic limits and partial analytics, stress parameters, chronological split helpers and seeded bootstrap. Advanced research and risk work remains in [Milestone 2 and later](ROADMAP.md).
-- The CLI supports recording, fixture generation, inspection, replay, packing and unpacking. Python bindings expose replay and research workflows. The HTTP service and dashboard are pending.
+- The CLI supports recording, fixture generation, inspection, replay, packing and unpacking. Python bindings expose replay and research workflows. Axum and Next.js provide the research workspace.
 
 ## Verification
 
@@ -135,3 +135,9 @@ The [Python research SDK](README.md#python-research-sdk) uses the Rust engine fo
 Two runs of `python scripts/research_demo.py` produced byte-identical JSON. On 687 synthetic events, three rolling folds used 300 training events and 120 test events each. All selected the 5/16 moving averages. Test fill counts were 0, 1 and 0, with net P&L of $0, −$126.33 and $0. The final 27 events could not form another test window. The demo uses 1,000 bootstrap paths per strategy with block length 8 and seed 42. One out-of-sample fill cannot establish trading performance.
 
 [Ubuntu and Windows CI](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51959855205) passed at `fad9eee`, including wheel installation and integration tests.
+
+## Milestone 5 validation
+
+The [dashboard quickstart](README.md#research-dashboard) covers restart and smoke testing. Formatting, strict workspace Clippy, 51 Rust tests, the Next.js production build and proxy smoke tests passed in the cloud. Chromium exercised live public Kraken depth, replay and pause, both strategies, selection and JSON download. Page width checks passed at 390 and 1440 pixels. On the synthetic fixture at 50% allocation, 26 bp taker fee and zero latency and extra slippage, MA 5/16 returned −$497.44 across four fills and buy-and-hold returned −$129.89 on one fill. These are regression examples only.
+
+Known limits include in-memory replay and comparisons, BTC/USD depth 10, two native strategies and private single-user access. The SDK remains necessary for Python callbacks. No dashboard load benchmark was performed. Milestone 6 should profile memory, latency and rendering before deployment.
