@@ -80,3 +80,7 @@ The release daily-risk command at 1070e87 passed 28 comparisons against independ
 Kraken WS returned ten daily candles and the published cloud policy denied api.kraken.com. For the independent research check, the source was Coin Metrics, Inc., [Community BTC archive](https://github.com/coinmetrics/data/blob/f1a36afb962731c387bb03982758ab0103063da5/csv/btc.csv), time and PriceUSD columns, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Source CSV SHA-256 was `06495ff8e643432e6948b7b4686ce44fc106217287dabdc1b38351d9ddec46c3`. No dataset is bundled. Use appropriately licensed data for commercial work.
 
 This completes the functional execution, accounting and risk checks for Milestone 2. The historical cross-check validates formulas only. Queue position and market impact remain model assumptions without empirical execution calibration. Next development is Milestone 3 storage, beginning with lossless JSONL to Parquet round trips.
+
+## Milestone 3 in progress
+
+Cloud checkout started at 19442f0. Added Rust Parquet with Snappy and a pinned Python DuckDB dependency for analytical queries. Next validate partitioned conversion, bounded replay input, corruption rejection and measured storage performance.
