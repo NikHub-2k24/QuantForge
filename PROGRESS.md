@@ -127,3 +127,7 @@ Reproduce after the [cloud setup](README.md#historical-storage-and-duckdb) with 
 ```
 
 No raw recordings or build products are committed. Keep the digest and manifest with each dataset. Longer retention, concurrent ingestion, arbitrary resumption inside a partition and persistent calibration of execution models remain outside this milestone.
+
+## Milestone 4 in progress
+
+Added an optional PyO3 stable ABI binding, fallible strategy callbacks and cold-start evaluation after a book-only prefix. Native extension type checking passed. SDK integration and research checks pending.

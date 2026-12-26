@@ -271,13 +271,17 @@ pub fn generate_walk_forward_splits(
     train_size: usize,
     test_size: usize,
 ) -> Vec<WalkForwardSplit> {
-    if train_size == 0 || test_size == 0 || total_events < train_size + test_size {
+    if train_size == 0
+        || test_size == 0
+        || train_size > total_events
+        || test_size > total_events - train_size
+    {
         return Vec::new();
     }
     let mut splits = Vec::new();
     let mut start = 0usize;
     let mut fold = 0usize;
-    while start + train_size + test_size <= total_events {
+    while start <= total_events - train_size - test_size {
         splits.push(WalkForwardSplit {
             fold,
             train_start: start,

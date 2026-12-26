@@ -31,6 +31,18 @@ pub trait Strategy {
         Vec::new()
     }
     fn on_event(&mut self, view: &MarketView<'_>, portfolio: &Portfolio) -> Vec<OrderRequest>;
+    /// Fallible decision hook for language adapters. Cancellations execute first.
+    fn decide(
+        &mut self,
+        view: &MarketView<'_>,
+        portfolio: &Portfolio,
+        open: &[Order],
+    ) -> Result<(Vec<u64>, Vec<OrderRequest>), String> {
+        Ok((
+            self.cancellations(view, open),
+            self.on_event(view, portfolio),
+        ))
+    }
 }
 
 /// Simple buy-and-hold validation benchmark strategy.
@@ -328,6 +340,8 @@ pub struct BacktestOutcome {
 
 #[derive(Debug, Error)]
 pub enum BacktestError {
+    #[error("strategy error: {0}")]
+    Strategy(String),
     #[error("portfolio error: {0}")]
     Portfolio(#[from] PortfolioError),
     #[error("replay error: {0}")]
@@ -335,6 +349,8 @@ pub enum BacktestError {
 }
 
 struct BacktestDriver<'a, S: Strategy> {
+    start: usize,
+    seen: usize,
     strategy: &'a mut S,
     cfg: &'a BacktestConfig,
     sim: ExecutionSimulator,
@@ -433,9 +449,13 @@ impl<S: Strategy> BacktestDriver<'_, S> {
 }
 
 impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
-    type Error = PortfolioError;
+    type Error = BacktestError;
 
     fn on_market_event(&mut self, view: &MarketView<'_>) -> Result<(), Self::Error> {
+        self.seen += 1;
+        if self.seen <= self.start {
+            return Ok(());
+        }
         if !view.orderbook.is_synchronized() {
             self.sim.invalidate_book();
             return Ok(());
@@ -469,11 +489,15 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
             }
 
             self.sim.advance_time(view.sim_time_ns);
-            for id in self.strategy.cancellations(view, self.sim.open_orders()) {
+            let (cancellations, requests) = self
+                .strategy
+                .decide(view, &self.portfolio, self.sim.open_orders())
+                .map_err(BacktestError::Strategy)?;
+            for id in cancellations {
                 self.sim
                     .request_cancel(id, view.sim_time_ns, self.cfg.cancel_latency_ns);
             }
-            let requests = self.strategy.on_event(view, &self.portfolio);
+
             for mut req in requests {
                 let ask = view.orderbook.best_ask().expect("mid requires ask").price;
                 if !self.can_fund(&mut req, ask) {
@@ -524,6 +548,18 @@ pub fn run_backtest_stream<
     strategy: &mut S,
     speed: u32,
 ) -> Result<BacktestOutcome, BacktestError> {
+    run_after_prefix(events, cfg, strategy, speed, 0)
+}
+
+/// Rebuild the book from the prefix without marking equity, invoking the strategy
+/// or submitting orders until the first evaluated event. Stats include the prefix.
+pub fn run_after_prefix<S: Strategy, T: std::borrow::Borrow<MarketEvent>, E: std::fmt::Display>(
+    events: impl IntoIterator<Item = Result<T, E>>,
+    cfg: &BacktestConfig,
+    strategy: &mut S,
+    speed: u32,
+    start: usize,
+) -> Result<BacktestOutcome, BacktestError> {
     if cfg.buy_protection_bps < Decimal::ZERO
         || cfg.execution.maker_fee_bps < Decimal::ZERO
         || cfg.execution.taker_fee_bps < Decimal::ZERO
@@ -557,6 +593,8 @@ pub fn run_backtest_stream<
 
     let strategy_parameters = strategy.parameters();
     let mut driver = BacktestDriver {
+        start,
+        seen: 0,
         cfg,
         strategy,
         sim: ExecutionSimulator::new(cfg.execution.clone()),
@@ -571,7 +609,7 @@ pub fn run_backtest_stream<
     let replay_stats = engine
         .replay_stream(events, &mut driver, speed)
         .map_err(|e| match e {
-            ReplayError::Handler { source, .. } => BacktestError::Portfolio(source),
+            ReplayError::Handler { source, .. } => source,
             other => BacktestError::Replay(other.to_string()),
         })?;
 

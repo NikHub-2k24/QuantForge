@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "quantforge-research"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Deterministic QuantForge market replay and research"
+dependencies = ["numpy>=1.26,<3", "polars>=1.20,<2"]
+
+[tool.maturin]
+manifest-path = "crates/python-bindings/Cargo.toml"
+python-source = "python"
+module-name = "quantforge._native"
+features = ["python"]

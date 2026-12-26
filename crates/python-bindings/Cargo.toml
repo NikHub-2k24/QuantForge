@@ -7,4 +7,18 @@ rust-version.workspace = true
 
 [lib]
 name = "quantforge_python_bindings"
-crate-type = ["rlib"]
+crate-type = ["rlib","cdylib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.27", optional = true, features = ["abi3-py310"] }
+quantforge-storage.workspace = true
+quantforge-backtester.workspace = true
+quantforge-portfolio.workspace = true
+quantforge-execution-simulator.workspace = true
+quantforge-event-engine.workspace = true
+quantforge-risk.workspace = true
+rust_decimal.workspace = true
+serde_json.workspace = true
