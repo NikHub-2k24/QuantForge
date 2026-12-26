@@ -90,6 +90,9 @@ enum Commands {
         buy_protection_bps: Decimal,
         #[arg(long, default_value = "16")]
         maker_fee_bps: Decimal,
+        /// JSON instrument constraints and optional simulated fee tiers and impact.
+        #[arg(long)]
+        venue: Option<PathBuf>,
         #[arg(long, default_value = "26")]
         taker_fee_bps: Decimal,
         #[arg(long, default_value_t = true)]
@@ -231,6 +234,7 @@ async fn main() -> Result<()> {
             latency_ms,
             buy_protection_bps,
             maker_fee_bps,
+            venue,
             taker_fee_bps,
             verify_determinism,
             speed,
@@ -251,6 +255,12 @@ async fn main() -> Result<()> {
             cfg.execution.latency_ns = latency_ms
                 .checked_mul(1_000_000)
                 .context("latency too large")?;
+            if let Some(path) = venue {
+                let input = std::fs::File::open(&path)
+                    .with_context(|| format!("opening {}", path.display()))?;
+                cfg.execution.venue =
+                    Some(serde_json::from_reader(input).context("invalid venue JSON")?);
+            }
             cfg.execution.maker_fee_bps = maker_fee_bps;
             cfg.execution.taker_fee_bps = taker_fee_bps;
 

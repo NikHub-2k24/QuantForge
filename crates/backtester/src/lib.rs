@@ -244,6 +244,12 @@ impl BacktestConfig {
         let mut out = self.clone();
         out.execution.maker_fee_bps *= scenario.fee_multiplier;
         out.execution.taker_fee_bps *= scenario.fee_multiplier;
+        if let Some(venue) = &mut out.execution.venue {
+            for tier in &mut venue.tiers {
+                tier.maker_bps *= scenario.fee_multiplier;
+                tier.taker_bps *= scenario.fee_multiplier;
+            }
+        }
         out.execution.latency_ns = out
             .execution
             .latency_ns
@@ -330,6 +336,13 @@ impl<S: Strategy> BacktestDriver<'_, S> {
             .execution
             .maker_fee_bps
             .max(self.cfg.execution.taker_fee_bps);
+        let fees = self
+            .cfg
+            .execution
+            .venue
+            .iter()
+            .flat_map(|v| &v.tiers)
+            .fold(fees, |max, t| max.max(t.maker_bps).max(t.taker_bps));
         let gross = price * qty;
         gross + gross * fees / Decimal::from(10000)
     }
@@ -358,8 +371,15 @@ impl<S: Strategy> BacktestDriver<'_, S> {
                 // Bound the cost even if the market gaps during simulated latency.
                 req.order_type = OrderType::Limit;
                 req.time_in_force = TimeInForce::IOC;
-                req.limit_price =
-                    Some(ask * (Decimal::ONE + self.cfg.buy_protection_bps / Decimal::from(10000)));
+                let cap = ask * (Decimal::ONE + self.cfg.buy_protection_bps / Decimal::from(10000));
+                req.limit_price = Some(if let Some(v) = &self.cfg.execution.venue {
+                    if ask * req.qty < v.cost_min {
+                        return false;
+                    }
+                    v.floor_price(cap)
+                } else {
+                    cap
+                });
             }
         }
         let held = self.reservations();
@@ -436,7 +456,11 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
                     continue;
                 }
                 match self.risk.check_order(&req, mid, &self.portfolio) {
-                    RiskDecision::Approved => match self.sim.submit_order(req, view.sim_time_ns) {
+                    RiskDecision::Approved => match self.sim.submit_with_reference(
+                        req,
+                        view.sim_time_ns,
+                        view.orderbook.best_bid().map(|b| b.price),
+                    ) {
                         Ok(_) => self.orders_submitted += 1,
                         Err(_) => self.submission_errors += 1,
                     },
@@ -491,6 +515,13 @@ pub fn run_backtest_stream<
         || cfg.execution.extra_taker_slippage_bps >= Decimal::from(10000)
     {
         return Err(BacktestError::Replay("invalid latency or slippage".into()));
+    }
+    if let Some(venue) = &cfg.execution.venue
+        && (venue.symbol != cfg.symbol || !venue.valid(&cfg.execution))
+    {
+        return Err(BacktestError::Replay(
+            "invalid venue settings or symbol mismatch".into(),
+        ));
     }
     let engine = ReplayEngine::new(ReplayConfig {
         symbol: cfg.symbol.clone(),

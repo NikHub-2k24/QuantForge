@@ -66,3 +66,7 @@ Daily metrics now suppress short histories and report annualized return, volatil
 Delayed cancellations, passive price-time ordering and shared displayed queue depletion are implemented. Simulated orders remain executable until cancellation takes effect. All 40 workspace tests, formatting, strict Clippy, release compilation and independent offline reconciliation passed in Codex Cloud. Both saved Kraken captures passed repeat verification for both strategies after the changes.
 
 Run `python3 scripts/compare.py fixtures/synthetic_btcusd.jsonl data/new-comparison` after building release. The six synthetic scenarios returned identical comparison CSVs in debug and release builds. Baseline, doubled fees and 500 ms latency respectively produced net USD PnL of −233.80, −467.80 and −233.70 for buy-and-hold and −500.03, −1018.11 and −500.90 for MA crossover. These are regression checks only. Daily analytics were tested with constructed histories. The short Kraken captures cannot validate long-horizon estimates. Resume with the remaining execution and accounting work in ROADMAP.md.
+
+### Milestone 2 execution profiles
+
+Verified BTC/USD constraints against Kraken's public instrument snapshot. Added optional venue JSON, simulated rolling fee tiers, size-dependent impact and reversal reconciliation. Targeted simulator and portfolio tests passed before the final partial-fill lot check. Full validation follows.

@@ -353,6 +353,48 @@ mod tests {
     }
 
     #[test]
+    fn partial_close_and_reversals_reconcile_at_each_mark() {
+        use OrderSide::{Buy, Sell};
+        let mut pf = Portfolio::new(PortfolioConfig {
+            initial_cash_usd: dec!(1000),
+            allow_short: true,
+            allow_negative_cash: false,
+        })
+        .unwrap();
+        // Each row specifies side, price, size, post-fill cash, inventory, basis, realized PnL.
+        let rows = [
+            (Buy, 100, 3, 699, 3, 100, 0),
+            (Sell, 110, 1, 808, 2, 100, 10),
+            (Sell, 105, 4, 1227, -2, 105, 20),
+            (Buy, 95, 3, 941, 1, 95, 40),
+            (Sell, 90, 1, 1030, 0, 0, 35),
+        ];
+        for (i, (side, px, qty, cash, pos, basis, pnl)) in rows.into_iter().enumerate() {
+            pf.apply_fill(&mk_fill(
+                i as u64,
+                side,
+                px.into(),
+                qty.into(),
+                Decimal::ONE,
+            ))
+            .unwrap();
+            let point = pf.mark_to_market(i as i64, dec!(101)).unwrap();
+            assert_eq!(
+                (
+                    pf.cash_usd(),
+                    pf.position_qty(),
+                    pf.avg_entry_price(),
+                    pf.gross_realized_pnl_usd()
+                ),
+                (cash.into(), pos.into(), basis.into(), pnl.into())
+            );
+            assert_eq!(point.equity_usd, Decimal::from(cash + 101 * pos));
+            assert_eq!(point.unrealized_pnl_usd, Decimal::from((101 - basis) * pos));
+        }
+        assert_eq!(pf.net_realized_pnl_usd(), dec!(30));
+    }
+
+    #[test]
     fn exact_pnl_roundtrip_accounting() {
         let mut pf = Portfolio::new(PortfolioConfig {
             initial_cash_usd: dec!(10000),

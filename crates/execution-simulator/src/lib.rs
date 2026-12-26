@@ -10,12 +10,14 @@
 //!   snapshots from consuming the exact same historical liquidity repeatedly.
 //! - Orders incur configurable submission latency and maker/taker fees.
 
+mod venue;
 use quantforge_market_data::{TradeData, TradeSide};
 use quantforge_orderbook::{OrderBook, PriceLevel, Side};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
+pub use venue::{FeeTier, Venue};
 
 /// Execution direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,6 +141,8 @@ pub struct Fill {
 /// Simulator configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionConfig {
+    #[serde(default)]
+    pub venue: Option<Venue>,
     /// One-way simulated order arrival latency in nanoseconds.
     pub latency_ns: i64,
     /// Maker fee rate in basis points (e.g., 16 = 0.16%).
@@ -153,6 +157,7 @@ pub struct ExecutionConfig {
 impl Default for ExecutionConfig {
     fn default() -> Self {
         Self {
+            venue: None,
             latency_ns: 50_000_000, // 50 ms one-way simulated latency
             maker_fee_bps: Decimal::new(16, 0),
             taker_fee_bps: Decimal::new(26, 0),
@@ -163,6 +168,8 @@ impl Default for ExecutionConfig {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ExecutionError {
+    #[error("invalid venue configuration or order violates venue constraints")]
+    VenueViolation,
     #[error("order quantity must be positive, got {0}")]
     NonPositiveQty(Decimal),
     #[error("limit order requires a positive limit_price")]
@@ -265,6 +272,7 @@ pub struct ExecutionSimulator {
     next_order_id: u64,
     next_fill_id: u64,
     open_orders: Vec<Order>,
+    volume: venue::Volume,
     liquidity: LiquidityTracker,
     canceled_unfilled_qty: Decimal,
     total_fills: usize,
@@ -280,6 +288,7 @@ impl ExecutionSimulator {
             next_order_id: 1,
             next_fill_id: 1,
             open_orders: Vec::new(),
+            volume: venue::Volume::default(),
             liquidity: LiquidityTracker::default(),
             canceled_unfilled_qty: Decimal::ZERO,
             total_fills: 0,
@@ -323,6 +332,21 @@ impl ExecutionSimulator {
         req: OrderRequest,
         submit_ts_ns: i64,
     ) -> Result<u64, ExecutionError> {
+        self.submit_with_reference(req, submit_ts_ns, None)
+    }
+
+    /// Market orders under venue rules require a current contra quote.
+    pub fn submit_with_reference(
+        &mut self,
+        req: OrderRequest,
+        submit_ts_ns: i64,
+        reference: Option<Decimal>,
+    ) -> Result<u64, ExecutionError> {
+        if let Some(venue) = &self.cfg.venue
+            && (!venue.valid(&self.cfg) || !venue.accepts(&req, reference))
+        {
+            return Err(ExecutionError::VenueViolation);
+        }
         if req.qty <= Decimal::ZERO {
             return Err(ExecutionError::NonPositiveQty(req.qty));
         }
@@ -531,7 +555,11 @@ impl ExecutionSimulator {
             }
 
             if order.queue_ahead_qty <= Decimal::ZERO && trade_remaining > Decimal::ZERO {
-                let fill_qty = order.remaining_qty().min(trade_remaining);
+                let fill_qty = self.fill_size(order.remaining_qty().min(trade_remaining));
+                if fill_qty.is_zero() {
+                    kept.push(order);
+                    continue;
+                }
                 trade_remaining -= fill_qty;
                 order.filled_qty += fill_qty;
                 let is_partial = order.remaining_qty() > Decimal::ZERO;
@@ -554,6 +582,13 @@ impl ExecutionSimulator {
         fills
     }
 
+    fn fill_size(&self, qty: Decimal) -> Decimal {
+        self.cfg
+            .venue
+            .as_ref()
+            .map_or(qty, |v| qty - qty % v.qty_increment)
+    }
+
     fn match_against_levels(
         &mut self,
         order: &mut Order,
@@ -566,7 +601,22 @@ impl ExecutionSimulator {
             if order.remaining_qty() <= Decimal::ZERO {
                 break;
             }
-            let exec_px = self.apply_adverse_slippage(order.side, level.price);
+            let avail = self.liquidity.available_qty(book_side, level);
+            if avail <= Decimal::ZERO {
+                continue;
+            }
+            let fill_qty = self.fill_size(order.remaining_qty().min(avail));
+            if fill_qty.is_zero() {
+                continue;
+            }
+            // Average marginal impact across this slice of the observed level.
+            let impact = self.cfg.venue.as_ref().map_or(Decimal::ZERO, |venue| {
+                venue.impact_bps * ((level.qty - avail) + fill_qty / Decimal::TWO) / level.qty
+            });
+            let exec_px = self.apply_adverse_slippage(order.side, level.price, impact);
+            if exec_px <= Decimal::ZERO {
+                break;
+            }
             if order.order_type == OrderType::Limit {
                 let limit_px = order.limit_price.expect("limit price validated");
                 let crosses = match order.side {
@@ -577,11 +627,6 @@ impl ExecutionSimulator {
                     break;
                 }
             }
-            let avail = self.liquidity.available_qty(book_side, level);
-            if avail <= Decimal::ZERO {
-                continue;
-            }
-            let fill_qty = order.remaining_qty().min(avail);
             self.liquidity
                 .consume(book_side, level.price, level.qty, fill_qty);
             order.filled_qty += fill_qty;
@@ -599,14 +644,20 @@ impl ExecutionSimulator {
         fills
     }
 
-    fn apply_adverse_slippage(&self, side: OrderSide, price: Decimal) -> Decimal {
-        if self.cfg.extra_taker_slippage_bps.is_zero() {
-            return price;
-        }
-        let mult = self.cfg.extra_taker_slippage_bps / Decimal::new(10_000, 0);
-        match side {
-            OrderSide::Buy => price * (Decimal::ONE + mult),
-            OrderSide::Sell => price * (Decimal::ONE - mult),
+    fn apply_adverse_slippage(&self, side: OrderSide, price: Decimal, impact: Decimal) -> Decimal {
+        let rate = (self.cfg.extra_taker_slippage_bps + impact) / Decimal::from(10000);
+        let px = match side {
+            OrderSide::Buy => price * (Decimal::ONE + rate),
+            OrderSide::Sell => price * (Decimal::ONE - rate),
+        };
+        let Some(v) = &self.cfg.venue else {
+            return px;
+        };
+        let floor = v.floor_price(px);
+        if side == OrderSide::Buy && floor < px {
+            floor + v.price_increment
+        } else {
+            floor
         }
     }
 
@@ -619,9 +670,18 @@ impl ExecutionSimulator {
         role: LiquidityRole,
         is_partial: bool,
     ) -> Fill {
+        let tier = self
+            .cfg
+            .venue
+            .as_ref()
+            .filter(|v| !v.tiers.is_empty())
+            .and_then(|v| {
+                let prior = self.volume.before_fill(timestamp_ns, price * qty);
+                v.tiers.iter().rev().find(|t| prior >= t.from_usd)
+            });
         let bps = match role {
-            LiquidityRole::Maker => self.cfg.maker_fee_bps,
-            LiquidityRole::Taker => self.cfg.taker_fee_bps,
+            LiquidityRole::Maker => tier.map_or(self.cfg.maker_fee_bps, |t| t.maker_bps),
+            LiquidityRole::Taker => tier.map_or(self.cfg.taker_fee_bps, |t| t.taker_bps),
         };
         let fee_usd = price * qty * bps / Decimal::new(10_000, 0);
         let fill_id = self.next_fill_id;
@@ -784,6 +844,7 @@ mod tests {
     fn enforces_latency_and_sweeps_levels_without_double_consuming_liquidity() {
         let book = sample_book();
         let mut sim = ExecutionSimulator::new(ExecutionConfig {
+            venue: None,
             latency_ns: 100,
             maker_fee_bps: dec!(10),
             taker_fee_bps: dec!(20),
