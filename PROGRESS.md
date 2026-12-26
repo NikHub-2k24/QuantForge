@@ -1,5 +1,7 @@
 # QuantForge development progress
 
+See the [pre-release audit](AUDIT.md) for corrected defects and remaining release gates.
+
 **Milestones 1–6 are functionally complete.** See [Milestone 6 validation](#milestone-6-validation) and [release instructions](RELEASE.md).
 
 ## Milestone 1 recovery
