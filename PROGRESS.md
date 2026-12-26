@@ -86,3 +86,5 @@ This completes the functional execution, accounting and risk checks for Mileston
 Cloud checkout started at 19442f0. Added Rust Parquet with Snappy and a pinned Python DuckDB dependency for analytical queries. Next validate partitioned conversion, bounded replay input, corruption rejection and measured storage performance.
 
 A 687-event fixture converted to Snappy Parquet, passed direct strict inspection and restored byte-for-byte. The CLI now accepts a dataset directory for replay, records the input fingerprint and can enforce an event budget. Multiday, corruption and release checks pending.
+
+DuckDB daily summaries and one-minute OHLCV queries passed independent checks on synthetic and captured Kraken logs. A two-day 13,740-event stress log split into 14 files with a 1 MiB batch. Restored bytes, repeated replay, date pruning, 40 candles and corruption checks passed. Added explicit strategy parameters to reports and moved portfolio histories without cloning them.

@@ -256,6 +256,7 @@ pub fn export(
     let mut stream = DatasetStream::open(stage.path())?;
     let mut digest = Sha256::new();
     io::copy(&mut stream, &mut digest)?;
+    drop(stream);
     ensure!(
         format!("{:x}", digest.finalize()) == expected,
         "Parquet round-trip mismatch"
@@ -400,4 +401,97 @@ pub fn restore(root: &Path, output: &Path) -> Result<String> {
     tmp.persist_noclobber(output)?;
     digest.persist_noclobber(sidecar)?;
     Ok(stream.expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{read_events_jsonl, write_events_jsonl};
+    use quantforge_market_data::{SyntheticFixtureConfig, generate_synthetic_btcusd_events};
+
+    #[test]
+    fn regression_across_midnight_restores_original_order() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let log = tmp.path().join("source.jsonl");
+        let dataset = tmp.path().join("dataset");
+        let restored = tmp.path().join("restored.jsonl");
+        let mut events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 3,
+            ..Default::default()
+        });
+        events[1].local_receipt_ts_ns += 86_400_000_000_000;
+        let digest = write_events_jsonl(
+            &log,
+            "BTC/USD",
+            EventSource::SyntheticFixture,
+            &events,
+            Some(0),
+        )?;
+        let m = export(&log, &dataset, 10, 1, &digest)?;
+        assert_eq!(m.parts.len(), 3);
+        assert!(m.parts[1].path.contains("date=2026-01-02"));
+        assert_eq!(read_events_jsonl(&dataset, true)?.1, events);
+        assert_eq!(restore(&dataset, &restored)?, digest);
+        assert_eq!(fs::read(&log)?, fs::read(&restored)?);
+        assert!(restore(&dataset, &restored).is_err());
+        assert!(export(&log, &dataset, 10, 1, &digest).is_err());
+        fs::remove_file(dataset.join(&m.parts[1].path))?;
+        assert!(read_events_jsonl(&dataset, false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_conversion_never_publishes_a_partial_dataset() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let log = tmp.path().join("source.jsonl");
+        let dataset = tmp.path().join("dataset");
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 5,
+            ..Default::default()
+        });
+        let digest = write_events_jsonl(
+            &log,
+            "BTC/USD",
+            EventSource::SyntheticFixture,
+            &events,
+            Some(0),
+        )?;
+        assert!(export(&log, &dataset, 10, 0, &digest).is_err());
+        assert!(export(&log, &dataset, 10, 1, "wrong").is_err());
+        fs::remove_file(sha256_sidecar_path(&log))?;
+        assert!(export(&log, &dataset, 10, 1, &digest).is_err());
+        assert!(!dataset.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn modified_partition_fails_before_any_corrupted_rows_are_exposed() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let log = tmp.path().join("source.jsonl");
+        let dataset = tmp.path().join("dataset");
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 5,
+            ..Default::default()
+        });
+        let digest = write_events_jsonl(
+            &log,
+            "BTC/USD",
+            EventSource::SyntheticFixture,
+            &events,
+            Some(0),
+        )?;
+        let m = export(&log, &dataset, 10, 1, &digest)?;
+        let path = dataset.join(&m.parts[0].path);
+        let mut data = fs::read(&path)?;
+        data[10] ^= 1;
+        fs::write(path, data)?;
+        let mut reader = EventReader::open_strict(&dataset)?;
+        assert!(reader.next().unwrap().is_err());
+        assert!(reader.next().is_none() && reader.digest().is_err());
+        let restored = tmp.path().join("invalid.jsonl");
+        assert!(restore(&dataset, &restored).is_err() && !restored.exists());
+        fs::write(dataset.join(MANIFEST), b"{}")?;
+        assert!(EventReader::open_strict(dataset).is_err());
+        Ok(())
+    }
 }

@@ -55,3 +55,11 @@ jobs:
           test -f "$TMP_DIR/reports/ma-crossover_report.json"
           test -f "$TMP_DIR/reports/ma-crossover_equity_curve.csv"
           python scripts/verify_offline.py "$BIN"
+
+      - name: Verify Parquet replay and DuckDB candles
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: -r scripts/requirements-storage.txt
+          BIN="target/debug/quantforge"
+          if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
+          python scripts/verify_storage.py --binary "$BIN" "$RUNNER_TEMP/quantforge-smoke/synthetic.jsonl"

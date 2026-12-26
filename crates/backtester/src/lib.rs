@@ -16,12 +16,16 @@ use quantforge_risk::{
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use thiserror::Error;
 
 /// Strategy interface receiving strictly point-in-time market views (no look-ahead).
 pub trait Strategy {
     fn name(&self) -> &str;
+    /// Stable input parameters for the experiment report.
+    fn parameters(&self) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
     /// Called after matching, before new submissions. IDs refer to current open orders.
     fn cancellations(&mut self, _view: &MarketView<'_>, _open: &[Order]) -> Vec<u64> {
         Vec::new()
@@ -51,6 +55,12 @@ impl Default for BuyAndHoldStrategy {
 }
 
 impl Strategy for BuyAndHoldStrategy {
+    fn parameters(&self) -> BTreeMap<String, String> {
+        BTreeMap::from([(
+            "allocation_fraction".into(),
+            self.allocation_fraction.to_string(),
+        )])
+    }
     fn name(&self) -> &str {
         "buy-and-hold"
     }
@@ -123,6 +133,17 @@ impl Default for MovingAverageCrossoverStrategy {
 }
 
 impl Strategy for MovingAverageCrossoverStrategy {
+    fn parameters(&self) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("fast_window".into(), self.fast_window.to_string()),
+            ("slow_window".into(), self.slow_window.to_string()),
+            (
+                "allocation_fraction".into(),
+                self.allocation_fraction.to_string(),
+            ),
+            ("cooldown_events".into(), self.cooldown_events.to_string()),
+        ])
+    }
     fn name(&self) -> &str {
         "ma-crossover"
     }
@@ -285,6 +306,7 @@ pub struct BacktestReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_sha256: Option<String>,
     pub engine_version: String,
+    pub strategy_parameters: BTreeMap<String, String>,
     pub strategy_name: String,
     pub symbol: String,
     pub is_synthetic_data: bool,
@@ -533,6 +555,7 @@ pub fn run_backtest_stream<
     })
     .map_err(|e| BacktestError::Replay(e.to_string()))?;
 
+    let strategy_parameters = strategy.parameters();
     let mut driver = BacktestDriver {
         cfg,
         strategy,
@@ -568,7 +591,9 @@ pub fn run_backtest_stream<
         .and_then(|mc| run_seeded_monte_carlo(driver.portfolio.equity_curve(), mc));
 
     let held = driver.reservations();
+    let (fills, equity_curve) = driver.portfolio.into_history();
     let report = BacktestReport {
+        strategy_parameters,
         input_sha256: None,
         engine_version: env!("CARGO_PKG_VERSION").into(),
         strategy_name: driver.strategy.name().to_string(),
@@ -596,12 +621,12 @@ pub fn run_backtest_stream<
         },
         metrics,
         monte_carlo,
-        fills: driver.portfolio.fills().to_vec(),
+        fills,
     };
 
     Ok(BacktestOutcome {
         report,
-        equity_curve: driver.portfolio.equity_curve().to_vec(),
+        equity_curve,
     })
 }
 

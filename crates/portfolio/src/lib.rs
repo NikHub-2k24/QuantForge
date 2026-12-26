@@ -143,6 +143,11 @@ impl Portfolio {
         self.max_drawdown_pct
     }
 
+    /// Transfer finished histories without copying every fill and equity point.
+    pub fn into_history(self) -> (Vec<Fill>, Vec<EquityPoint>) {
+        (self.fills, self.equity_curve)
+    }
+
     pub fn equity_curve(&self) -> &[EquityPoint] {
         &self.equity_curve
     }
