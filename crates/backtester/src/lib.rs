@@ -202,8 +202,15 @@ pub struct BacktestConfig {
     pub strict_book_validation: bool,
     pub portfolio: PortfolioConfig,
     pub execution: ExecutionConfig,
+    /// Maximum premium above the current ask on simulated market buys.
+    #[serde(default = "default_protection")]
+    pub buy_protection_bps: Decimal,
     pub risk: RiskLimits,
     pub monte_carlo: Option<MonteCarloConfig>,
+}
+
+fn default_protection() -> Decimal {
+    Decimal::from(100)
 }
 
 impl Default for BacktestConfig {
@@ -214,6 +221,7 @@ impl Default for BacktestConfig {
             strict_book_validation: false,
             portfolio: PortfolioConfig::default(),
             execution: ExecutionConfig::default(),
+            buy_protection_bps: default_protection(),
             risk: RiskLimits::default(),
             monte_carlo: Some(MonteCarloConfig {
                 seed: 42,
@@ -244,6 +252,9 @@ pub struct ExecutionSummary {
     pub fill_origin: String,
     pub queue_assumption: QueueAssumption,
     pub orders_submitted: usize,
+    pub reserved_cash_usd: Decimal,
+    pub pending_buy_qty: Decimal,
+    pub pending_sell_qty: Decimal,
     pub risk_rejected_orders: usize,
     pub submission_errors: usize,
     pub rejected_fills: usize,
@@ -287,6 +298,7 @@ pub enum BacktestError {
 
 struct BacktestDriver<'a, S: Strategy> {
     strategy: &'a mut S,
+    cfg: &'a BacktestConfig,
     sim: ExecutionSimulator,
     risk: RiskManager,
     portfolio: Portfolio,
@@ -294,6 +306,78 @@ struct BacktestDriver<'a, S: Strategy> {
     risk_rejected_orders: usize,
     submission_errors: usize,
     rejected_fills: usize,
+}
+
+/// Recompute from residual orders so fills, IOC expiry and cancellation release funds.
+#[derive(Default)]
+struct Reservations {
+    cash: Decimal,
+    buys: Decimal,
+    sells: Decimal,
+}
+
+impl<S: Strategy> BacktestDriver<'_, S> {
+    fn buy_cost(&self, price: Decimal, qty: Decimal) -> Decimal {
+        let fees = self
+            .cfg
+            .execution
+            .maker_fee_bps
+            .max(self.cfg.execution.taker_fee_bps);
+        let gross = price * qty;
+        gross + gross * fees / Decimal::from(10000)
+    }
+    fn reservations(&self) -> Reservations {
+        let mut held = Reservations::default();
+        for order in self.sim.open_orders() {
+            let qty = order.remaining_qty();
+            match order.side {
+                OrderSide::Buy => {
+                    held.buys += qty;
+                    held.cash += self.buy_cost(order.limit_price.expect("protected buy"), qty);
+                }
+                OrderSide::Sell => held.sells += qty,
+            }
+        }
+        held
+    }
+
+    fn can_fund(&self, req: &mut OrderRequest, ask: Decimal) -> bool {
+        if req.qty <= Decimal::ZERO {
+            return false;
+        }
+        if req.order_type == OrderType::Market {
+            req.limit_price = None;
+            if req.side == OrderSide::Buy {
+                // Bound the cost even if the market gaps during simulated latency.
+                req.order_type = OrderType::Limit;
+                req.time_in_force = TimeInForce::IOC;
+                req.limit_price =
+                    Some(ask * (Decimal::ONE + self.cfg.buy_protection_bps / Decimal::from(10000)));
+            }
+        }
+        let held = self.reservations();
+        let position = self.portfolio.position_qty();
+        let limit = self.cfg.risk.max_position_base;
+        match req.side {
+            OrderSide::Buy => {
+                let Some(price) = req.limit_price else {
+                    return false;
+                };
+                price > Decimal::ZERO
+                    && position + held.buys + req.qty <= limit
+                    && (self.cfg.portfolio.allow_negative_cash
+                        || held.cash + self.buy_cost(price, req.qty) <= self.portfolio.cash_usd())
+            }
+            OrderSide::Sell => {
+                let floor = if self.cfg.portfolio.allow_short && self.cfg.risk.allow_short {
+                    -limit
+                } else {
+                    Decimal::ZERO
+                };
+                position - held.sells - req.qty >= floor
+            }
+        }
+    }
 }
 
 impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
@@ -333,7 +417,12 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
             }
 
             let requests = self.strategy.on_event(view, &self.portfolio);
-            for req in requests {
+            for mut req in requests {
+                let ask = view.orderbook.best_ask().expect("mid requires ask").price;
+                if !self.can_fund(&mut req, ask) {
+                    self.risk_rejected_orders += 1;
+                    continue;
+                }
                 match self.risk.check_order(&req, mid, &self.portfolio) {
                     RiskDecision::Approved => match self.sim.submit_order(req, view.sim_time_ns) {
                         Ok(_) => self.orders_submitted += 1,
@@ -374,6 +463,16 @@ pub fn run_backtest_stream<
     strategy: &mut S,
     speed: u32,
 ) -> Result<BacktestOutcome, BacktestError> {
+    if cfg.buy_protection_bps < Decimal::ZERO
+        || cfg.execution.maker_fee_bps < Decimal::ZERO
+        || cfg.execution.taker_fee_bps < Decimal::ZERO
+        || cfg.execution.maker_fee_bps >= Decimal::from(10000)
+        || cfg.execution.taker_fee_bps >= Decimal::from(10000)
+    {
+        return Err(BacktestError::Replay(
+            "invalid fee or market protection".into(),
+        ));
+    }
     if cfg.execution.latency_ns < 0
         || cfg.execution.extra_taker_slippage_bps < Decimal::ZERO
         || cfg.execution.extra_taker_slippage_bps >= Decimal::from(10000)
@@ -388,6 +487,7 @@ pub fn run_backtest_stream<
     .map_err(|e| BacktestError::Replay(e.to_string()))?;
 
     let mut driver = BacktestDriver {
+        cfg,
         strategy,
         sim: ExecutionSimulator::new(cfg.execution.clone()),
         risk: RiskManager::new(cfg.risk.clone()),
@@ -420,6 +520,7 @@ pub fn run_backtest_stream<
         .as_ref()
         .and_then(|mc| run_seeded_monte_carlo(driver.portfolio.equity_curve(), mc));
 
+    let held = driver.reservations();
     let report = BacktestReport {
         strategy_name: driver.strategy.name().to_string(),
         symbol: cfg.symbol.clone(),
@@ -431,6 +532,9 @@ pub fn run_backtest_stream<
             fill_origin: "simulated_model".to_string(),
             queue_assumption: QueueAssumption::ConservativeBackOfQueue,
             orders_submitted: driver.orders_submitted,
+            reserved_cash_usd: held.cash,
+            pending_buy_qty: held.buys,
+            pending_sell_qty: held.sells,
             risk_rejected_orders: driver.risk_rejected_orders,
             submission_errors: driver.submission_errors,
             rejected_fills: driver.rejected_fills,
@@ -481,6 +585,89 @@ pub fn equity_curve_to_csv(curve: &[EquityPoint], is_synthetic: bool) -> String 
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    struct CompetingOrders;
+    impl super::Strategy for CompetingOrders {
+        fn name(&self) -> &str {
+            "competing"
+        }
+        fn on_event(&mut self, v: &MarketView<'_>, p: &Portfolio) -> Vec<OrderRequest> {
+            if v.seq != 1 && (v.seq != 2 || p.position_qty().is_zero()) {
+                return vec![];
+            }
+            let buy = v.seq == 1;
+            vec![
+                OrderRequest {
+                    side: if buy { OrderSide::Buy } else { OrderSide::Sell },
+                    order_type: OrderType::Market,
+                    qty: if buy {
+                        Decimal::new(6, 1)
+                    } else {
+                        p.position_qty()
+                    },
+                    limit_price: None,
+                    time_in_force: TimeInForce::IOC,
+                    tag: String::new()
+                };
+                2
+            ]
+        }
+    }
+
+    #[test]
+    fn pending_cash_includes_fees_and_cannot_be_spent_twice() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
+        let cfg = BacktestConfig::default();
+        let run = run_backtest(&events[..1], &cfg, &mut CompetingOrders).unwrap();
+        let summary = run.report.execution_summary;
+        assert_eq!(summary.pending_buy_qty, Decimal::new(6, 1));
+        assert_eq!(summary.risk_rejected_orders, 1);
+        assert_eq!(
+            summary.reserved_cash_usd,
+            rust_decimal_macros::dec!(90000.5)
+                * rust_decimal_macros::dec!(1.01)
+                * rust_decimal_macros::dec!(0.6)
+                * rust_decimal_macros::dec!(1.0026)
+        );
+    }
+
+    #[test]
+    fn competing_sells_cannot_reuse_inventory_and_ioc_releases_cash() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
+        let run = run_backtest(
+            &events[..2],
+            &BacktestConfig::default(),
+            &mut CompetingOrders,
+        )
+        .unwrap();
+        let summary = run.report.execution_summary;
+        assert_eq!(summary.orders_submitted, 2);
+        assert_eq!(summary.risk_rejected_orders, 2);
+        assert_eq!(summary.reserved_cash_usd, Decimal::ZERO);
+        assert_eq!(
+            summary.pending_sell_qty,
+            run.equity_curve.last().unwrap().position_qty
+        );
+    }
+
+    #[test]
+    fn gap_above_protection_cancels_buy_without_consuming_cash() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig::default());
+        let mut cfg = BacktestConfig {
+            buy_protection_bps: Decimal::ZERO,
+            ..Default::default()
+        };
+        cfg.execution.extra_taker_slippage_bps = Decimal::from(10);
+        let run = run_backtest(&events[..2], &cfg, &mut CompetingOrders).unwrap();
+        assert!(run.report.fills.is_empty());
+        assert_eq!(
+            run.report.execution_summary.canceled_unfilled_qty,
+            Decimal::new(6, 1)
+        );
+        assert_eq!(
+            run.report.execution_summary.reserved_cash_usd,
+            Decimal::ZERO
+        );
+    }
     use quantforge_market_data::{SyntheticFixtureConfig, generate_synthetic_btcusd_events};
 
     #[test]

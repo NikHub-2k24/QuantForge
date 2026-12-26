@@ -85,6 +85,9 @@ enum Commands {
         initial_cash: Decimal,
         #[arg(long, default_value_t = 50)]
         latency_ms: i64,
+        /// Maximum market buy premium above the submission ask in basis points.
+        #[arg(long, default_value = "100")]
+        buy_protection_bps: Decimal,
         #[arg(long, default_value = "16")]
         maker_fee_bps: Decimal,
         #[arg(long, default_value = "26")]
@@ -226,6 +229,7 @@ async fn main() -> Result<()> {
             depth,
             initial_cash,
             latency_ms,
+            buy_protection_bps,
             maker_fee_bps,
             taker_fee_bps,
             verify_determinism,
@@ -236,6 +240,7 @@ async fn main() -> Result<()> {
             let mut cfg = BacktestConfig {
                 symbol: header.symbol.clone(),
                 book_depth: depth,
+                buy_protection_bps,
                 strict_book_validation: true,
                 ..Default::default()
             };

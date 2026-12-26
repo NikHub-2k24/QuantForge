@@ -57,3 +57,7 @@ python3 scripts/verify_offline.py
 python3 scripts/profile_cli.py
 cargo bench -p quantforge-backtester --bench replay_bench -- --sample-size 10 --warm-up-time 1 --measurement-time 3
 ```
+
+## Milestone 2 in progress
+
+Backtests now reserve pending cash, fees and inventory. Three targeted tests passed for competing orders and IOC price protection. Configure the default 100 bps cap with `--buy-protection-bps`.
