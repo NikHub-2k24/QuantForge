@@ -282,6 +282,9 @@ pub struct ExecutionSummary {
 /// Full structured report exported as JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BacktestReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_sha256: Option<String>,
+    pub engine_version: String,
     pub strategy_name: String,
     pub symbol: String,
     pub is_synthetic_data: bool,
@@ -566,6 +569,8 @@ pub fn run_backtest_stream<
 
     let held = driver.reservations();
     let report = BacktestReport {
+        input_sha256: None,
+        engine_version: env!("CARGO_PKG_VERSION").into(),
         strategy_name: driver.strategy.name().to_string(),
         symbol: cfg.symbol.clone(),
         is_synthetic_data,

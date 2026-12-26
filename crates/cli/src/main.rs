@@ -36,6 +36,25 @@ enum StrategyArg {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Validate a canonical JSONL log and write an immutable Parquet dataset.
+    Pack {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        depth: usize,
+        /// Maximum raw event bytes per partition file in MiB.
+        #[arg(long,default_value_t=8,value_parser=clap::value_parser!(u16).range(1..=256))]
+        batch_mib: u16,
+    },
+    /// Reconstruct the exact source JSONL and its SHA-256 sidecar.
+    Unpack {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Measure a daily price or equity series without simulating trades.
     DailyRisk {
         #[arg(long)]
@@ -102,6 +121,9 @@ enum Commands {
         taker_fee_bps: Decimal,
         #[arg(long, default_value_t = true)]
         verify_determinism: bool,
+        /// Abort before storing more than this many events worth of report state.
+        #[arg(long)]
+        max_events: Option<usize>,
         /// Wall-clock multiplier (0 = unpaced, 1 = real time).
         #[arg(long, default_value_t = 0)]
         speed: u32,
@@ -126,6 +148,39 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
+        Commands::Pack {
+            input,
+            output,
+            depth,
+            batch_mib,
+        } => {
+            let mut log = EventReader::open_strict(&input)?;
+            let engine = ReplayEngine::new(ReplayConfig {
+                symbol: log.header().symbol.clone(),
+                depth,
+                strict_book_validation: true,
+            })?;
+            engine.replay_stream(&mut log, &mut NoopHandler, 0)?;
+            let m = quantforge_storage::dataset::export(
+                &input,
+                &output,
+                depth,
+                batch_mib.into(),
+                log.digest()?,
+            )?;
+            println!(
+                "Packed {} events into {} files, source SHA-256 {}",
+                m.rows,
+                m.parts.len(),
+                m.input_sha256
+            );
+        }
+        Commands::Unpack { input, output } => {
+            println!(
+                "Restored SHA-256 {}",
+                quantforge_storage::dataset::restore(&input, &output)?
+            );
+        }
         Commands::DailyRisk { input } => {
             let rows: Vec<(chrono::NaiveDate, String)> =
                 serde_json::from_reader(std::fs::File::open(input)?)?;
@@ -261,6 +316,7 @@ async fn main() -> Result<()> {
             venue,
             taker_fee_bps,
             verify_determinism,
+            max_events,
             speed,
         } => {
             let mut events = EventReader::open_strict(&input)?;
@@ -288,20 +344,37 @@ async fn main() -> Result<()> {
             cfg.execution.maker_fee_bps = maker_fee_bps;
             cfg.execution.taker_fee_bps = taker_fee_bps;
 
-            let run = |reader: &mut EventReader, pace| match strategy {
-                StrategyArg::BuyAndHold => {
-                    run_backtest_stream(reader, &cfg, &mut BuyAndHoldStrategy::default(), pace)
-                }
-                StrategyArg::MaCross => run_backtest_stream(
-                    reader,
-                    &cfg,
-                    &mut MovingAverageCrossoverStrategy::default(),
-                    pace,
-                ),
+            let run = |reader: &mut EventReader, pace| -> Result<_> {
+                let limited = reader
+                    .by_ref()
+                    .enumerate()
+                    .map(|(index, event)| -> Result<_> {
+                        if max_events.is_some_and(|limit| index >= limit) {
+                            bail!("replay event budget exceeded");
+                        }
+                        Ok(event?)
+                    });
+                let mut result = match strategy {
+                    StrategyArg::BuyAndHold => run_backtest_stream(
+                        limited,
+                        &cfg,
+                        &mut BuyAndHoldStrategy::default(),
+                        pace,
+                    )?,
+                    StrategyArg::MaCross => run_backtest_stream(
+                        limited,
+                        &cfg,
+                        &mut MovingAverageCrossoverStrategy::default(),
+                        pace,
+                    )?,
+                };
+                result.report.input_sha256 = Some(reader.digest()?.to_owned());
+                Ok(result)
             };
             let outcome = run(&mut events, speed)?;
             let sha256 = events.digest()?;
             let csv = equity_curve_to_csv(&outcome.equity_curve, outcome.report.is_synthetic_data);
+            drop(outcome.equity_curve);
             if verify_determinism {
                 let mut repeat = EventReader::open_strict(&input)?;
                 let second = run(&mut repeat, 0)?;

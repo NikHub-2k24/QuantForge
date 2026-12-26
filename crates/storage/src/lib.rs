@@ -2,15 +2,15 @@
 //!
 //! Milestone 1 persists canonical events as versioned JSONL (`schema_version: 1`)
 //! preserving exact decimal string encodings and provenance tags, paired with a
-//! `.sha256` sidecar digest. Apache Parquet and DuckDB analytical adapters are
-//! planned for Milestone 3.
+//! `.sha256` sidecar digest. Dataset directories stream the same bytes from Parquet.
 
+pub mod dataset;
 use chrono::Utc;
 use quantforge_market_data::{EventSource, MarketEvent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -43,6 +43,8 @@ impl EventLogHeader {
 /// Errors produced when writing or reading persisted event logs.
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("dataset: {0}")]
+    Dataset(String),
     #[error("invalid header or inconsistent symbol/source at line {0}")]
     Metadata(usize),
     #[error("event stream has not reached verified EOF")]
@@ -59,6 +61,8 @@ pub enum StorageError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("record exceeds 4 MiB at line {0}")]
+    Oversized(usize),
     #[error("missing event log header")]
     MissingHeader,
     #[error("unsupported schema version {0}")]
@@ -198,7 +202,8 @@ pub fn read_events_jsonl(
 pub struct EventReader {
     header: EventLogHeader,
     path: PathBuf,
-    reader: BufReader<File>,
+    reader: BufReader<Box<dyn std::io::Read + Send>>,
+    dataset_digest: Option<String>,
     hasher: Sha256,
     line: String,
     line_no: usize,
@@ -208,6 +213,7 @@ pub struct EventReader {
     digest: Option<String>,
 }
 
+const MAX_LINE: u64 = 4 * 1024 * 1024;
 impl EventReader {
     pub fn header(&self) -> &EventLogHeader {
         &self.header
@@ -217,21 +223,34 @@ impl EventReader {
     }
     pub fn open(path: impl AsRef<Path>, verify_sha256: bool) -> Result<Self, StorageError> {
         let path = path.as_ref().to_path_buf();
-        let file = File::open(&path).map_err(|source| StorageError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        let mut reader = BufReader::new(file);
+        let mut dataset_digest = None;
+        let source: Box<dyn std::io::Read + Send> = if path.is_dir() {
+            let stream = dataset::DatasetStream::open(&path)
+                .map_err(|e| StorageError::Dataset(e.to_string()))?;
+            dataset_digest = Some(stream.expected.clone());
+            Box::new(stream)
+        } else {
+            Box::new(File::open(&path).map_err(|source| StorageError::Io {
+                path: path.clone(),
+                source,
+            })?)
+        };
+        let mut reader = BufReader::new(source);
         let mut hasher = Sha256::new();
         let mut line = String::new();
 
         // Header line
         let read = reader
+            .by_ref()
+            .take(MAX_LINE + 1)
             .read_line(&mut line)
             .map_err(|source| StorageError::Io {
                 path: path.clone(),
                 source,
             })?;
+        if read as u64 > MAX_LINE {
+            return Err(StorageError::Oversized(1));
+        }
         if read == 0 {
             return Err(StorageError::MissingHeader);
         }
@@ -254,6 +273,7 @@ impl EventReader {
             header,
             path,
             reader,
+            dataset_digest,
             hasher,
             line,
             line_no: 1,
@@ -274,11 +294,16 @@ impl EventReader {
             self.line.clear();
             let n = self
                 .reader
+                .by_ref()
+                .take(MAX_LINE + 1)
                 .read_line(&mut self.line)
                 .map_err(|source| StorageError::Io {
                     path: self.path.clone(),
                     source,
                 })?;
+            if n as u64 > MAX_LINE {
+                return Err(StorageError::Oversized(self.line_no + 1));
+            }
             if n == 0 {
                 break;
             }
@@ -299,7 +324,15 @@ impl EventReader {
         }
         let path = self.path.clone();
         let computed = format!("{:x}", self.hasher.clone().finalize());
-        if self.verify_sha256 {
+        if let Some(expected) = &self.dataset_digest {
+            if *expected != computed {
+                return Err(StorageError::ChecksumMismatch {
+                    path,
+                    expected: expected.clone(),
+                    computed,
+                });
+            }
+        } else if self.verify_sha256 {
             let sidecar = sha256_sidecar_path(&path);
             if self.require_sidecar
                 || sidecar.try_exists().map_err(|source| StorageError::Io {

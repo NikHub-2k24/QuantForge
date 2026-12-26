@@ -84,3 +84,5 @@ This completes the functional execution, accounting and risk checks for Mileston
 ## Milestone 3 in progress
 
 Cloud checkout started at 19442f0. Added Rust Parquet with Snappy and a pinned Python DuckDB dependency for analytical queries. Next validate partitioned conversion, bounded replay input, corruption rejection and measured storage performance.
+
+A 687-event fixture converted to Snappy Parquet, passed direct strict inspection and restored byte-for-byte. The CLI now accepts a dataset directory for replay, records the input fingerprint and can enforce an event budget. Multiday, corruption and release checks pending.
