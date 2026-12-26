@@ -145,6 +145,9 @@ async fn main() -> Result<()> {
                 output.display()
             );
             println!("{stats:?}");
+            if stats.book_snapshots == 0 {
+                bail!("no validated book snapshot received during recording");
+            }
         }
         Commands::GenerateFixture {
             output,

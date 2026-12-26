@@ -43,7 +43,7 @@ impl Default for KrakenRecorderConfig {
             ws_url: KRAKEN_WS_V2_URL.to_string(),
             symbol: "BTC/USD".to_string(),
             depth: 10,
-            include_trade_snapshot: true,
+            include_trade_snapshot: false,
             duration: Duration::from_secs(15),
             heartbeat_timeout: Duration::from_secs(5),
             initial_backoff: Duration::from_secs(1),
@@ -71,6 +71,8 @@ pub struct RecordStats {
 
 #[derive(Debug, Error)]
 pub enum RecorderError {
+    #[error("event sink failed: {0}")]
+    Sink(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("invalid Kraken book depth {0}; allowed values are 10, 25, 100, 500, 1000")]
     InvalidDepth(usize),
     #[error("order book error: {0}")]
@@ -113,6 +115,7 @@ impl KrakenRecorder {
         let mut jitter_rng = ChaCha8Rng::seed_from_u64(self.cfg.jitter_seed);
         let mut book = OrderBook::new(&self.cfg.symbol, self.cfg.depth)?;
 
+        let receipt = std::cell::Cell::new(None);
         let emit = |events_seq: &mut u64,
                     total: &mut usize,
                     symbol: &str,
@@ -124,14 +127,12 @@ impl KrakenRecorder {
                 source: EventSource::KrakenSpotWsV2,
                 symbol: symbol.to_string(),
                 exchange_ts_ns,
-                local_receipt_ts_ns: now_utc_ns(),
+                local_receipt_ts_ns: receipt.get().unwrap_or_else(now_utc_ns),
                 payload,
             };
             *events_seq += 1;
             *total += 1;
-            if let Err(err) = cb(&ev) {
-                warn!("event sink error on seq {}: {}", ev.seq, err);
-            }
+            cb(&ev).map_err(RecorderError::Sink)
         };
 
         loop {
@@ -167,7 +168,7 @@ impl KrakenRecorder {
                             detail: self.cfg.ws_url.clone(),
                         },
                         &mut on_event,
-                    );
+                    )?;
                     stream
                 }
                 Ok(Err(e)) => {
@@ -284,17 +285,29 @@ impl KrakenRecorder {
                     }
                 };
 
+                receipt.set(Some(now_utc_ns()));
                 match frame {
                     Message::Text(text) => {
                         let parsed = match parse_kraken_v2_message(&text) {
                             Ok(m) => m,
                             Err(e) => {
                                 stats.parse_errors += 1;
-                                warn!("Kraken WS v2 parse error: {e}");
-                                continue;
+                                disconnect_reason = Some(format!("invalid frame: {e}"));
+                                break;
                             }
                         };
 
+                        match &parsed {
+                            KrakenMessage::BookSnapshot { symbol, .. }
+                            | KrakenMessage::BookUpdate { symbol, .. }
+                            | KrakenMessage::Trades { symbol, .. }
+                                if symbol != &self.cfg.symbol =>
+                            {
+                                disconnect_reason = Some(format!("unexpected symbol {symbol}"));
+                                break;
+                            }
+                            _ => {}
+                        }
                         match parsed {
                             KrakenMessage::Heartbeat => {
                                 stats.heartbeats += 1;
@@ -316,7 +329,7 @@ impl KrakenRecorder {
                                         api_version,
                                     },
                                     &mut on_event,
-                                );
+                                )?;
                             }
                             KrakenMessage::SubscribeAck {
                                 channel,
@@ -337,7 +350,11 @@ impl KrakenRecorder {
                             KrakenMessage::UnsubscribeAck {
                                 channel, success, ..
                             } => {
-                                if success && channel.as_deref() == Some("book") {
+                                if !success {
+                                    disconnect_reason = Some("unsubscribe rejected".into());
+                                    break;
+                                }
+                                if channel.as_deref() == Some("book") {
                                     let resub = book_subscribe_json(
                                         &self.cfg.symbol,
                                         self.cfg.depth,
@@ -374,7 +391,7 @@ impl KrakenRecorder {
                                             reason: e.to_string(),
                                         },
                                         &mut on_event,
-                                    );
+                                    )?;
                                     book.reset();
                                     let unsub = book_unsubscribe_json(
                                         &self.cfg.symbol,
@@ -406,7 +423,7 @@ impl KrakenRecorder {
                                         checksum,
                                     },
                                     &mut on_event,
-                                );
+                                )?;
                             }
                             KrakenMessage::BookUpdate {
                                 symbol,
@@ -435,7 +452,7 @@ impl KrakenRecorder {
                                             reason: e.to_string(),
                                         },
                                         &mut on_event,
-                                    );
+                                    )?;
                                     book.reset();
                                     emit(
                                         &mut seq,
@@ -447,7 +464,7 @@ impl KrakenRecorder {
                                             detail: "checksum/invariant mismatch".to_string(),
                                         },
                                         &mut on_event,
-                                    );
+                                    )?;
                                     let unsub = book_unsubscribe_json(
                                         &self.cfg.symbol,
                                         self.cfg.depth,
@@ -476,10 +493,18 @@ impl KrakenRecorder {
                                         checksum,
                                     },
                                     &mut on_event,
-                                );
+                                )?;
                             }
+                            // Historical prints must never execute newly submitted orders.
+                            KrakenMessage::Trades {
+                                is_snapshot: true, ..
+                            } => {}
                             KrakenMessage::Trades { symbol, trades, .. } => {
                                 for (trade, ts_ns) in trades {
+                                    if self.cfg.max_events.is_some_and(|n| stats.total_events >= n)
+                                    {
+                                        return Ok(stats);
+                                    }
                                     stats.trades += 1;
                                     emit(
                                         &mut seq,
@@ -488,7 +513,7 @@ impl KrakenRecorder {
                                         ts_ns,
                                         EventPayload::Trade(trade),
                                         &mut on_event,
-                                    );
+                                    )?;
                                 }
                             }
                             KrakenMessage::Ignored(_) => {}
@@ -505,6 +530,7 @@ impl KrakenRecorder {
                 }
             }
 
+            receipt.set(None);
             let reason = disconnect_reason.unwrap_or_else(|| "disconnected".to_string());
             warn!(%reason, "Kraken WS v2 disconnected");
             book.reset();
@@ -518,7 +544,7 @@ impl KrakenRecorder {
                     detail: reason.clone(),
                 },
                 &mut on_event,
-            );
+            )?;
             self.wait_backoff(
                 &mut stats,
                 &mut backoff,
@@ -576,7 +602,7 @@ impl KrakenRecorder {
         };
         *seq += 1;
         stats.total_events += 1;
-        let _ = on_event(&ev);
+        on_event(&ev).map_err(RecorderError::Sink)?;
         tokio::time::sleep(sleep_dur).await;
         *backoff = (*backoff * 2).min(self.cfg.max_backoff);
         Ok(())
@@ -585,4 +611,87 @@ impl KrakenRecorder {
 
 fn now_utc_ns() -> i64 {
     Utc::now().timestamp_nanos_opt().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn malformed_frame_requires_new_connection_and_snapshot() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cfg = KrakenRecorderConfig {
+            ws_url: format!("ws://{}", listener.local_addr().unwrap()),
+            duration: Duration::from_secs(5),
+            initial_backoff: Duration::from_millis(1),
+            max_events: Some(6),
+            ..Default::default()
+        };
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                for _ in 0..2 {
+                    ws.next().await.unwrap().unwrap();
+                }
+                let fixture =
+                    crate::generate_synthetic_btcusd_events(&crate::SyntheticFixtureConfig {
+                        steps: 1,
+                        ..Default::default()
+                    });
+                let EventPayload::BookSnapshot {
+                    bids,
+                    asks,
+                    checksum,
+                    ..
+                } = &fixture[0].payload
+                else {
+                    panic!()
+                };
+                let snapshot = serde_json::json!({"channel":"book","type":"snapshot","data":[{"symbol":"BTC/USD","bids":bids,"asks":asks,"checksum":checksum}]});
+                ws.send(Message::text(snapshot.to_string())).await.unwrap();
+                if attempt == 0 {
+                    ws.send(Message::text("{")).await.unwrap();
+                }
+            }
+        });
+        let mut events = Vec::new();
+        let stats = KrakenRecorder::new(cfg)
+            .unwrap()
+            .record(|ev| {
+                events.push(ev.clone());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            (stats.parse_errors, stats.reconnects, stats.book_snapshots),
+            (1, 1, 2)
+        );
+        assert!(matches!(
+            events[2].payload,
+            EventPayload::ConnectionStatus {
+                state: ConnectionState::Disconnected,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[5].payload,
+            EventPayload::BookSnapshot { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn sink_error_stops_reconnect() {
+        let recorder = KrakenRecorder::new(KrakenRecorderConfig {
+            ws_url: "invalid".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(matches!(
+            recorder.record(|_| Err("disk full".into())).await,
+            Err(RecorderError::Sink(_))
+        ));
+    }
 }

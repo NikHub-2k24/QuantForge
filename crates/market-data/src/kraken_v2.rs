@@ -11,7 +11,7 @@ use quantforge_orderbook::PriceLevel;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use std::str::FromStr;
+
 use thiserror::Error;
 
 /// Official Kraken Spot public WebSocket v2 endpoint.
@@ -34,6 +34,8 @@ pub enum KrakenParseError {
     UnknownBookType(String),
     #[error("unsupported trade message type '{0}'")]
     UnknownTradeType(String),
+    #[error("invalid market data: {0}")]
+    InvalidData(&'static str),
     #[error("missing field '{0}'")]
     MissingField(&'static str),
 }
@@ -121,7 +123,7 @@ struct RawBookItem<'a> {
     bids: Vec<RawLevel<'a>>,
     #[serde(borrow, default)]
     asks: Vec<RawLevel<'a>>,
-    checksum: Option<u32>,
+    checksum: u32,
     timestamp: Option<String>,
 }
 
@@ -201,6 +203,9 @@ pub fn parse_kraken_v2_message(raw_json: &str) -> Result<KrakenMessage, KrakenPa
                 .ok_or(KrakenParseError::MissingField("type"))?;
             let data = env.data.ok_or(KrakenParseError::MissingField("data"))?;
             let items: Vec<RawBookItem<'_>> = serde_json::from_str(data.get())?;
+            if items.len() != 1 {
+                return Err(KrakenParseError::InvalidData("expected one book"));
+            }
             let item = items
                 .into_iter()
                 .next()
@@ -229,14 +234,14 @@ pub fn parse_kraken_v2_message(raw_json: &str) -> Result<KrakenMessage, KrakenPa
                     symbol: item.symbol,
                     bids,
                     asks,
-                    checksum: item.checksum,
+                    checksum: Some(item.checksum),
                     exchange_ts_ns,
                 }),
                 "update" => Ok(KrakenMessage::BookUpdate {
                     symbol: item.symbol,
                     bids,
                     asks,
-                    checksum: item.checksum,
+                    checksum: Some(item.checksum),
                     exchange_ts_ns,
                 }),
                 other => Err(KrakenParseError::UnknownBookType(other.to_string())),
@@ -257,6 +262,14 @@ pub fn parse_kraken_v2_message(raw_json: &str) -> Result<KrakenMessage, KrakenPa
             let symbol = items.first().map(|t| t.symbol.clone()).unwrap_or_default();
             let mut trades = Vec::with_capacity(items.len());
             for t in items {
+                if t.symbol != symbol {
+                    return Err(KrakenParseError::InvalidData("mixed trade symbols"));
+                }
+                let price = parse_exact_decimal(t.price)?;
+                let qty = parse_exact_decimal(t.qty)?;
+                if price <= Decimal::ZERO || qty <= Decimal::ZERO {
+                    return Err(KrakenParseError::InvalidData("nonpositive trade"));
+                }
                 let side = match t.side.as_str() {
                     "buy" => TradeSide::Buy,
                     "sell" => TradeSide::Sell,
@@ -275,8 +288,8 @@ pub fn parse_kraken_v2_message(raw_json: &str) -> Result<KrakenMessage, KrakenPa
                     TradeData {
                         trade_id: t.trade_id,
                         side,
-                        price: parse_exact_decimal(t.price)?,
-                        qty: parse_exact_decimal(t.qty)?,
+                        price,
+                        qty,
                         ord_type,
                     },
                     ts_ns,
@@ -315,7 +328,7 @@ pub fn parse_exact_decimal(raw: &RawValue) -> Result<Decimal, KrakenParseError> 
             reason: e.to_string(),
         })
     } else {
-        Decimal::from_str(unquoted).map_err(|e| KrakenParseError::InvalidDecimal {
+        Decimal::from_str_exact(unquoted).map_err(|e| KrakenParseError::InvalidDecimal {
             raw: text.to_string(),
             reason: e.to_string(),
         })
@@ -492,5 +505,16 @@ mod tests {
                 ..
             }
         ));
+    }
+    #[test]
+    fn rejects_unverified_books_and_precision_loss() {
+        assert!(
+            parse_kraken_v2_message(
+                r#"{"channel":"book","type":"update","data":[{"symbol":"BTC/USD"}]}"#
+            )
+            .is_err()
+        );
+        let raw: &RawValue = serde_json::from_str("0.12345678901234567890123456789").unwrap();
+        assert!(parse_exact_decimal(raw).is_err());
     }
 }

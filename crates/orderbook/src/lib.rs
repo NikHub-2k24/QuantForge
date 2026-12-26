@@ -58,7 +58,7 @@ pub enum OrderBookError {
     NotSynchronized,
     #[error("order book is corrupted: {0}")]
     Corrupted(String),
-    #[error("negative price {price} on {side:?}")]
+    #[error("nonpositive price {price} on {side:?}")]
     NegativePrice { side: Side, price: Decimal },
     #[error("negative quantity {qty} at price {price} on {side:?}")]
     NegativeQty {
@@ -185,7 +185,7 @@ impl OrderBook {
         let mut next_asks = BTreeMap::new();
 
         for level in bids {
-            if level.price.is_sign_negative() {
+            if level.price <= Decimal::ZERO {
                 let err = OrderBookError::NegativePrice {
                     side: Side::Bid,
                     price: level.price,
@@ -214,7 +214,7 @@ impl OrderBook {
         }
 
         for level in asks {
-            if level.price.is_sign_negative() {
+            if level.price <= Decimal::ZERO {
                 let err = OrderBookError::NegativePrice {
                     side: Side::Ask,
                     price: level.price,
@@ -286,7 +286,7 @@ impl OrderBook {
         }
 
         for level in bids {
-            if level.price.is_sign_negative() {
+            if level.price <= Decimal::ZERO {
                 let err = OrderBookError::NegativePrice {
                     side: Side::Bid,
                     price: level.price,
@@ -312,7 +312,7 @@ impl OrderBook {
         }
 
         for level in asks {
-            if level.price.is_sign_negative() {
+            if level.price <= Decimal::ZERO {
                 let err = OrderBookError::NegativePrice {
                     side: Side::Ask,
                     price: level.price,
@@ -485,7 +485,7 @@ impl OrderBook {
             )));
         }
         for (k, v) in &self.bids {
-            if *k <= Decimal::ZERO && k.is_sign_negative() {
+            if *k <= Decimal::ZERO {
                 return Err(OrderBookError::NegativePrice {
                     side: Side::Bid,
                     price: *k,
@@ -499,7 +499,7 @@ impl OrderBook {
             }
         }
         for (k, v) in &self.asks {
-            if k.is_sign_negative() {
+            if *k <= Decimal::ZERO {
                 return Err(OrderBookError::NegativePrice {
                     side: Side::Ask,
                     price: *k,

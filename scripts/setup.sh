@@ -2,11 +2,13 @@
 set -euo pipefail
 
 # Reusable, idempotent environment setup script for QuantForge remote sessions.
-# Usage: scripts/setup.sh [--check-network]
+# Usage: scripts/setup.sh [--core-only] [--check-network]
 
+CORE_ONLY=false
 CHECK_NETWORK=false
 for arg in "$@"; do
   case "$arg" in
+    --core-only) CORE_ONLY=true ;;
     --check-network) CHECK_NETWORK=true ;;
     -h|--help)
       echo "Usage: $0 [--check-network]"
@@ -25,6 +27,28 @@ CARGO_JOBS=2
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 
+echo "==> [1/4] Checking required Debian/Ubuntu system packages"
+APT_PACKAGES=(
+  build-essential
+  gcc
+  g++
+  python3
+  git
+  curl
+  ca-certificates
+)
+
+if [ "$CORE_ONLY" = false ]; then
+  APT_PACKAGES+=(python3-dev cmake pkg-config libssl-dev)
+fi
+MISSING_PACKAGES=()
+for pkg in "${APT_PACKAGES[@]}"; do
+  if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+    MISSING_PACKAGES+=("$pkg")
+  fi
+done
+
+if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
 if [ "$(id -u)" -eq 0 ]; then
   SUDO=""
 elif command -v sudo >/dev/null 2>&1; then
@@ -34,29 +58,6 @@ else
   exit 1
 fi
 
-echo "==> [1/4] Checking required Debian/Ubuntu system packages"
-APT_PACKAGES=(
-  build-essential
-  gcc
-  g++
-  python3
-  python3-dev
-  cmake
-  pkg-config
-  libssl-dev
-  git
-  curl
-  ca-certificates
-)
-
-MISSING_PACKAGES=()
-for pkg in "${APT_PACKAGES[@]}"; do
-  if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
-    MISSING_PACKAGES+=("$pkg")
-  fi
-done
-
-if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
   echo "Installing missing packages: ${MISSING_PACKAGES[*]}"
   $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
   $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${MISSING_PACKAGES[@]}"
@@ -90,7 +91,6 @@ fi
 if ! echo ":$PATH:" | grep -q ":$CARGO_HOME/bin:"; then
   export PATH="$CARGO_HOME/bin:$PATH"
   if [ -f "$HOME/.bashrc" ] && [ -w "$HOME/.bashrc" ]; then
-    sed -i '/case \$- in/,/esac/d' "$HOME/.bashrc" 2>/dev/null || true
     EXPORT_LINE="export PATH=\"$CARGO_HOME/bin:\$PATH\""
     grep -qxF "$EXPORT_LINE" "$HOME/.bashrc" || echo "$EXPORT_LINE" >> "$HOME/.bashrc"
   fi
@@ -154,9 +154,11 @@ echo "python3:    $(python3 --version) ($(command -v python3))"
 PYTHON_INC="$(python3 -c "import sysconfig; print(sysconfig.get_path('include'))")"
 echo "Python.h:   $PYTHON_INC/Python.h ($([ -f "$PYTHON_INC/Python.h" ] && echo ok || echo MISSING))"
 echo "sys Python: /usr/include/python3.12/Python.h ($([ -f /usr/include/python3.12/Python.h ] && echo ok || echo MISSING))"
+if [ "$CORE_ONLY" = false ]; then
 echo "cmake:      $(cmake --version | head -n 1)"
 echo "pkg-config: $(pkg-config --version)"
 echo "openssl:    $(pkg-config --modversion openssl)"
+fi
 echo "git:        $(git --version)"
 CARGO_JOBS_ACTIVE="$(python3 - "$REPO_ROOT/.cargo/config.toml" "$CARGO_CONFIG" <<'PY'
 import pathlib, sys, tomllib
