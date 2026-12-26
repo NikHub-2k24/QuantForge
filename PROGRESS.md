@@ -1,6 +1,6 @@
 # QuantForge development progress
 
-**Milestones 1–3 are functionally complete.** See [Milestone 3 validation](#milestone-3-validation) for the latest measurements. The next milestone is the research SDK.
+**Milestones 1–4 are functionally complete.** See [Milestone 4 validation](#milestone-4-validation). Next up is the Axum service and Next.js dashboard.
 
 ## Milestone 1 recovery
 
@@ -14,7 +14,7 @@ The pushed baseline contained 11 crates, CI for Ubuntu and Windows, Criterion, K
 - storage and event-engine implement JSONL streaming, symbol and source checks, contiguous strict sequence validation, nondecreasing receipt time, optional pacing and book invalidation. Strict CLI commands require finalized SHA-256 sidecars.
 - execution-simulator and backtester implement market and limit simulation, cancellation, latency, liquidity tracking, passive queues and two strategies. Added slippage price protection, cancellation across gaps and final passive fill marking. Unbookable fills abort reports.
 - portfolio and risk contain working weighted-cost accounting, basic limits and partial analytics, stress parameters, chronological split helpers and seeded bootstrap. Advanced research and risk work remains in [Milestone 2 and later](ROADMAP.md).
-- cli implements record, generate-fixture, inspect and replay. api and python-bindings are scaffolds. Milestone 3 added pack, unpack, Parquet and DuckDB. The HTTP service, Python SDK and dashboard are still pending.
+- The CLI supports recording, fixture generation, inspection, replay, packing and unpacking. Python bindings expose replay and research workflows. The HTTP service and dashboard are pending.
 
 ## Verification
 
@@ -128,10 +128,10 @@ Reproduce after the [cloud setup](README.md#historical-storage-and-duckdb) with 
 
 No raw recordings or build products are committed. Keep the digest and manifest with each dataset. Longer retention, concurrent ingestion, arbitrary resumption inside a partition and persistent calibration of execution models remain outside this milestone.
 
-## Milestone 4 in progress
+## Milestone 4 validation
 
-Added an optional PyO3 stable ABI binding, fallible strategy callbacks and cold-start evaluation after a book-only prefix. Native extension type checking passed. SDK integration and research checks pending.
+The [Python research SDK](README.md#python-research-sdk) uses the Rust engine for native strategies and trusted Python callbacks. The cloud release build passed formatting, strict Clippy with default and all features, 50 Rust tests and offline verification. All six integration tests passed against the installed CPython 3.12 wheel, including CLI parity, suffix isolation, callback errors, walk-forward evaluation and seeded block resampling. All five strategies produced identical reports and equity paths across JSONL and Parquet on both saved Kraken captures (811 and 167 events).
 
-Development wheel smoke tests exercised both native strategies and the new Python momentum, mean reversion and long-only market-making strategies. Added Polars/NumPy result access, rolling train-only selection and seeded circular block bootstrap. Release parity and leakage tests pending.
+Two runs of `python scripts/research_demo.py` produced byte-identical JSON. On 687 synthetic events, three rolling folds used 300 training events and 120 test events each. All selected the 5/16 moving averages. Test fill counts were 0, 1 and 0, with net P&L of $0, −$126.33 and $0. The final 27 events could not form another test window. The demo uses 1,000 bootstrap paths per strategy with block length 8 and seed 42. One out-of-sample fill cannot establish trading performance.
 
-Installed the Linux release wheel in the cloud environment. All six Python integration tests passed, including CLI parity and suffix isolation. Both saved Kraken captures returned identical reports and equity paths from JSONL and Parquet for each of the five strategies. Added wheel tests to the Ubuntu and Windows CI matrix.
+[Ubuntu and Windows CI](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51959855205) passed at `fad9eee`, including wheel installation and integration tests.

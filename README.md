@@ -99,3 +99,63 @@ python3 -m venv .venv
 ```
 
 Both queries emit CSV with source, instrument and dataset fingerprint. Date filters use UTC receipt days with inclusive start and exclusive end. Summary counts events by type. Candles aggregate observed or synthetic trade prints per minute, with no invented prices in empty minutes. Neither query includes simulated fills. See [storage details](ARCHITECTURE.md) for memory controls, integrity and schema, and [measured results](PROGRESS.md) for tradeoffs.
+
+## Python research SDK
+
+Build the native extension in the cloud checkout using the Rust environment above and CPython 3.10 or newer. The package is named `quantforge-research` and imports as `quantforge`. Use the checkout as the installation source.
+
+```bash
+cargo build --release
+source .venv/bin/activate
+python -m pip install 'maturin>=1.9,<2'
+maturin build --locked --release -i python
+python -m pip install target/wheels/quantforge_research-*.whl
+python -m unittest discover -s python/tests
+python scripts/research_demo.py
+```
+
+The integration tests require the corresponding Rust CLI at `target/release/quantforge` or `QF_BIN`. For editable development use `maturin develop --locked`. The regular Rust workspace build does not require Python.
+
+```python
+import quantforge as qf
+
+path = "fixtures/synthetic_btcusd.jsonl"  # or a packed dataset directory
+print(qf.describe(path))
+run = qf.backtest(path, "momentum", params={"window": 12, "threshold_bps": "0.2"},
+                  config={"execution": {"latency_ns": 50_000_000}, "monte_carlo": None})
+print(run.report["metrics"])
+print(run.equity().tail(3))  # Polars
+print(run.fills())
+print(run.returns().shape)  # NumPy
+print(qf.monte_carlo(run, seed=42, paths=1000, block=8))
+
+for fold in qf.walk_forward(path, "ma-cross", [{"fast_window": 5}, {"fast_window": 8}],
+                            train=300, test=120, config={"monte_carlo": None}):
+    trial = fold["out_of_sample"]
+    print(trial.start, trial.end, fold["selected"], trial.report["metrics"]["net_pnl_usd"])
+```
+
+Use `qf.defaults()` to inspect the configuration. Pass nested overrides to `backtest`. Set `book_depth` to the recording depth. The header determines the symbol, and validation is strict. Monetary configuration values should use decimal strings. The native strategies are `buy-and-hold` and `ma-cross`. Python strategies are `momentum`, `mean-reversion` and `market-maker`. Constructor parameters are documented in [the Python strategy module](python/quantforge/strategies.py).
+
+### Custom strategy
+
+Pass a class or factory that constructs a fresh instance on each call. The following submits one simulated market order. Returning a decision with `cancel=(order_id,)` requests cancellation of an open order.
+
+```python
+import quantforge as qf
+
+class EnterOnce(qf.Strategy):
+    def __init__(self, size="0.001"):
+        self.parameters = {"size": size}
+        self.sent = False
+
+    def on_event(self, state):
+        if not self.sent:
+            self.sent = True
+            return qf.Decision((qf.Order("buy", self.parameters["size"]),))
+        return qf.Decision()
+
+result = qf.backtest("fixtures/synthetic_btcusd.jsonl", EnterOnce)
+```
+
+See [research assumptions](ARCHITECTURE.md#python-research-and-evaluation) for fold boundaries, callback semantics and statistical limitations.
