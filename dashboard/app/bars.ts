@@ -6,7 +6,7 @@ export type Frame = {
   asks: Level[];
 };
 export type Candle = { o: number; c: number; h: number; l: number; t: number };
-export function bars(frames: Frame[], seconds: number) {
+export function bars(frames: Pick<Frame, "time" | "trade">[], seconds: number) {
   const bins: Candle[] = [];
   // Sort only trades received so far. Stable ties keep receipt order.
   const trades = frames

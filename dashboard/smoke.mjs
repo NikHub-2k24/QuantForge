@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 const api = "http://127.0.0.1:3000/api/";
 const get = async (path) => (await fetch(api + path)).json();
 assert.equal((await get("health")).trading_enabled, false);
-const recording = await get("replay");
+const catalog = await get("datasets");
+const fixture = catalog.datasets.find((d) => d.synthetic);
+const query = "?dataset=" + fixture.digest;
+const recording = await get("replay" + query);
 assert.ok(recording.header.is_synthetic && recording.frames.length);
 const run = (strategy, fast = 5) =>
-  fetch(api + "backtest", {
+  fetch(api + "backtest" + query, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -40,3 +43,55 @@ assert.deepEqual(bars(frames, 1), [
   { t: 0, o: 99, h: 102, l: 99, c: 100 },
   { t: 1000, o: 103, h: 103, l: 103, c: 103 },
 ]);
+
+// Requests made by a browser advertise compression. Buffering SSE can hide
+// the connection state for minutes even when the upstream is healthy.
+const stream = await fetch(api + "live?symbol=ETH%2FUSD", {
+  signal: AbortSignal.timeout(8000),
+});
+assert.equal(stream.status, 200);
+const reader = stream.body.getReader();
+let message = "";
+const decoder = new TextDecoder();
+while (!message.includes("\n\n")) {
+  const part = await reader.read();
+  assert.ok(!part.done);
+  message += decoder.decode(part.value, { stream: true });
+}
+assert.ok(JSON.parse(message.split("\n")[0].slice(6)).status);
+await reader.cancel();
+const history = catalog.datasets.filter((d) => !d.synthetic);
+if (!history.length) assert.equal((await fetch(api + "timeline")).status, 404);
+for (const d of history) {
+  const timeline = await get("timeline?dataset=" + d.digest);
+  assert.equal(timeline.digest, d.digest);
+  assert.equal(timeline.times.length, d.count);
+  const query =
+    "?dataset=" + d.digest + "&from=" + timeline.times[1] + "&to=" + d.last;
+  const selected = await get("timeline" + query);
+  assert.equal(selected.times[0], timeline.times[1]);
+  const res = await fetch(api + "backtest" + query, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      strategy: "hold",
+      fast: 5,
+      slow: 16,
+      allocation:
+        d.symbol === "BTC/USD" ? 50 : d.symbol === "ETH/USD" ? 2 : 0.1,
+      latency: 0,
+      fee: 26,
+      slippage: 0,
+    }),
+  });
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.equal(result.window.start, selected.start);
+  assert.equal(result.report.input_sha256, d.digest);
+  assert.equal(result.report.symbol, d.symbol);
+  assert.equal(result.report.is_synthetic_data, false);
+}
+console.log(
+  "Verified unbuffered status and recording selection",
+  history.length,
+);

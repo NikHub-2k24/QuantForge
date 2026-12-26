@@ -249,3 +249,54 @@ p {
     gap: 9px;
   }
 }
+nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+nav button[aria-pressed="true"],
+em.real {
+  background: #12392f;
+  color: #6ee9c5;
+  border-color: #32866c;
+}
+.title select:first-child {
+  font-weight: bold;
+  font-size: 20px;
+}
+.title select {
+  max-width: 100%;
+}
+.range .row,
+main > .row {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.range label {
+  min-width: 225px;
+}
+.market .row {
+  flex-wrap: wrap;
+}
+section:has(table) {
+  max-height: 520px;
+}
+@media (max-width: 600px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  .toolbar input[type="range"] {
+    min-width: 100%;
+    order: 5;
+  }
+  .range label {
+    min-width: 100%;
+  }
+  nav button {
+    flex: auto;
+  }
+  .title {
+    padding: 14px 0;
+  }
+}

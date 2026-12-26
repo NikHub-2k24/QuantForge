@@ -10,9 +10,11 @@ export const fmt = (n: unknown, d = 2) =>
 export const clock = (t: number) => new Date(t).toISOString().slice(11, 23);
 export function Plot({
   data,
+  fractions,
   down = false,
 }: {
   data: Candle[] | number[];
+  fractions?: number[];
   down?: boolean;
 }) {
   if (!data.length) return <p>Waiting for observations</p>;
@@ -47,7 +49,10 @@ export function Plot({
             strokeWidth="2"
             points={(data as number[])
               .map((v, i) =>
-                [(800 * i) / (data.length - 1 || 1), y(v)].join(","),
+                [
+                  800 * (fractions?.[i] ?? i / (data.length - 1 || 1)),
+                  y(v),
+                ].join(","),
               )
               .join(" ")}
           />
@@ -81,9 +86,15 @@ export function Plot({
     </div>
   );
 }
-export function Ladder({ book }: { book?: Frame | null }) {
+export function Ladder({
+  book,
+  asset,
+}: {
+  book?: Frame | null;
+  asset: string;
+}) {
   if (!book?.asks.length || !book.bids.length)
-    return <p>Depth unavailable. Live mode requires a fresh Kraken feed.</p>;
+    return <p>Waiting for verified depth…</p>;
   const peak = Math.max(...book.asks.concat(book.bids).map((l) => +l.qty));
   const rows = (levels: Level[], side: string) =>
     levels.slice(0, 6).map((l) => (
@@ -99,7 +110,7 @@ export function Ladder({ book }: { book?: Frame | null }) {
   return (
     <>
       <div className="row">
-        Price USD <span>Size BTC</span>
+        Price USD <span>Size {asset}</span>
       </div>
       {rows(book.asks.slice(0, 6).reverse(), "sell")}
       <div className="row spread">

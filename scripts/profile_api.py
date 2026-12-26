@@ -33,13 +33,14 @@ with tempfile.TemporaryDirectory() as root:
                 time.sleep(.005)
         print("startup ms", round(1000*(time.perf_counter()-start)), "events",
               len(path.read_bytes().splitlines())-1)
+        selection = "?dataset=" + hashlib.sha256(path.read_bytes()).hexdigest()
         payload = json.dumps(dict(strategy="cross", fast=5, slow=16, fee=26,
                                   allocation=50, slippage=0, latency=0)).encode()
         for route, body in [("replay", None), ("backtest", payload)]:
             times = []
             for i in range(11):
                 start = time.perf_counter()
-                result = request(route, body)
+                result = request(route + selection, body)
                 times.append(1000*(time.perf_counter()-start))
             print(route, "median ms", round(statistics.median(times[1:]), 2),
                   len(result), hashlib.sha256(result).hexdigest())

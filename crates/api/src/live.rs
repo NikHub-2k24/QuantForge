@@ -142,7 +142,13 @@ pub(super) async fn stream(
             (timer, shared),
         ))
     });
-    Ok(([("x-accel-buffering", "no")], Sse::new(stream)))
+    Ok((
+        [
+            ("x-accel-buffering", "no"),
+            ("cache-control", "no-cache, no-transform"),
+        ],
+        Sse::new(stream),
+    ))
 }
 
 #[test]

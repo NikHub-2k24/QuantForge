@@ -112,7 +112,7 @@ jobs:
           npm audit --audit-level=high
           npm run build
           cd ..
-          target/debug/quantforge-api &
+          QF_LIVE=0 target/debug/quantforge-api &
           api=$!
           cd dashboard
           npm start &
