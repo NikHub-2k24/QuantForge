@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+const api = "http://127.0.0.1:3000/api/";
+const get = async (path) => (await fetch(api + path)).json();
+assert.equal((await get("health")).trading_enabled, false);
+const recording = await get("replay");
+assert.ok(recording.header.is_synthetic && recording.frames.length);
+const run = (strategy, fast = 5) =>
+  fetch(api + "backtest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      strategy,
+      fast,
+      slow: 16,
+      allocation: 50,
+      fee: 26,
+      latency: 0,
+      slippage: 1,
+    }),
+  });
+assert.equal((await run("cross", 16)).status, 422);
+for (const strategy of ["cross", "hold"]) {
+  const { report, curve } = await (await run(strategy)).json();
+  assert.equal(report.input_sha256, recording.digest);
+  assert.ok(curve.length && report.fills.length);
+  assert.ok(report.fills.every((f) => f.origin === "simulated_model"));
+}
+console.log("Verified replay, validation and both simulations through Next.js");
