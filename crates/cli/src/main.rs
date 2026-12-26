@@ -186,7 +186,11 @@ async fn main() -> Result<()> {
             depth,
             strict,
         } => {
-            let mut events = EventReader::open(&input, true)?;
+            let mut events = if strict {
+                EventReader::open_strict(&input)?
+            } else {
+                EventReader::open(&input, true)?
+            };
             let header = events.header().clone();
             let engine = ReplayEngine::new(ReplayConfig {
                 symbol: header.symbol.clone(),
@@ -227,7 +231,7 @@ async fn main() -> Result<()> {
             verify_determinism,
             speed,
         } => {
-            let mut events = EventReader::open(&input, true)?;
+            let mut events = EventReader::open_strict(&input)?;
             let header = events.header().clone();
             let mut cfg = BacktestConfig {
                 symbol: header.symbol.clone(),
@@ -260,7 +264,7 @@ async fn main() -> Result<()> {
             let sha256 = events.digest()?;
             let csv = equity_curve_to_csv(&outcome.equity_curve, outcome.report.is_synthetic_data);
             if verify_determinism {
-                let mut repeat = EventReader::open(&input, true)?;
+                let mut repeat = EventReader::open_strict(&input)?;
                 let second = run(&mut repeat, 0)?;
                 if sha256 != repeat.digest()?
                     || serde_json::to_vec_pretty(&outcome.report)?

@@ -379,7 +379,9 @@ impl KrakenRecorder {
                                 if let Err(e) =
                                     book.apply_snapshot(&bids, &asks, checksum, exchange_ts_ns)
                                 {
-                                    stats.checksum_failures += 1;
+                                    if matches!(e, OrderBookError::ChecksumMismatch { .. }) {
+                                        stats.checksum_failures += 1;
+                                    }
                                     stats.book_invalidations += 1;
                                     error!("snapshot validation failed: {e}");
                                     emit(
@@ -435,12 +437,13 @@ impl KrakenRecorder {
                                 if awaiting_book_snapshot {
                                     continue;
                                 }
-                                // Persist update event before checking so replays see exact faulty frame
-                                // followed by BookInvalidated, or only valid events + invalidation marker.
+                                // Persist only validated updates or an explicit invalidation.
                                 if let Err(e) =
                                     book.apply_update(&bids, &asks, checksum, exchange_ts_ns)
                                 {
-                                    stats.checksum_failures += 1;
+                                    if matches!(e, OrderBookError::ChecksumMismatch { .. }) {
+                                        stats.checksum_failures += 1;
+                                    }
                                     stats.book_invalidations += 1;
                                     error!("book update validation failed, forcing resync: {e}");
                                     emit(
@@ -624,7 +627,7 @@ mod tests {
             ws_url: format!("ws://{}", listener.local_addr().unwrap()),
             duration: Duration::from_secs(5),
             initial_backoff: Duration::from_millis(1),
-            max_events: Some(6),
+            max_events: Some(9),
             ..Default::default()
         };
         let server = tokio::spawn(async move {
@@ -652,6 +655,19 @@ mod tests {
                 ws.send(Message::text(snapshot.to_string())).await.unwrap();
                 if attempt == 0 {
                     ws.send(Message::text("{")).await.unwrap();
+                } else {
+                    let bad = serde_json::json!({"channel":"book","type":"update","data":[{"symbol":"BTC/USD","checksum":checksum.unwrap()^1}]});
+                    ws.send(Message::text(bad.to_string())).await.unwrap();
+                    let unsub = ws.next().await.unwrap().unwrap();
+                    assert!(unsub.to_text().unwrap().contains("unsubscribe"));
+                    ws.send(Message::text(
+                        r#"{"method":"unsubscribe","success":true,"result":{"channel":"book"}}"#,
+                    ))
+                    .await
+                    .unwrap();
+                    let sub = ws.next().await.unwrap().unwrap();
+                    assert!(sub.to_text().unwrap().contains(r#""subscribe""#));
+                    ws.send(Message::text(snapshot.to_string())).await.unwrap();
                 }
             }
         });
@@ -665,9 +681,18 @@ mod tests {
             .await
             .unwrap();
         server.await.unwrap();
+        assert_eq!(stats.checksum_failures, 1);
+        assert!(matches!(
+            events[6].payload,
+            EventPayload::BookInvalidated { .. }
+        ));
+        assert!(matches!(
+            events[8].payload,
+            EventPayload::BookSnapshot { .. }
+        ));
         assert_eq!(
             (stats.parse_errors, stats.reconnects, stats.book_snapshots),
-            (1, 1, 2)
+            (1, 1, 3)
         );
         assert!(matches!(
             events[2].payload,

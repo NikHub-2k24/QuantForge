@@ -203,6 +203,7 @@ pub struct EventReader {
     line: String,
     line_no: usize,
     verify_sha256: bool,
+    require_sidecar: bool,
     done: bool,
     digest: Option<String>,
 }
@@ -257,9 +258,16 @@ impl EventReader {
             line,
             line_no: 1,
             verify_sha256,
+            require_sidecar: false,
             done: false,
             digest: None,
         })
+    }
+    /// Require a digest from a finalized recording, including at end of stream.
+    pub fn open_strict(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let mut reader = Self::open(path, true)?;
+        reader.require_sidecar = true;
+        Ok(reader)
     }
     fn read_next(&mut self) -> Result<Option<MarketEvent>, StorageError> {
         loop {
@@ -293,10 +301,12 @@ impl EventReader {
         let computed = format!("{:x}", self.hasher.clone().finalize());
         if self.verify_sha256 {
             let sidecar = sha256_sidecar_path(&path);
-            if sidecar.try_exists().map_err(|source| StorageError::Io {
-                path: sidecar.clone(),
-                source,
-            })? {
+            if self.require_sidecar
+                || sidecar.try_exists().map_err(|source| StorageError::Io {
+                    path: sidecar.clone(),
+                    source,
+                })?
+            {
                 let content = fs::read_to_string(&sidecar).map_err(|source| StorageError::Io {
                     path: sidecar.clone(),
                     source,

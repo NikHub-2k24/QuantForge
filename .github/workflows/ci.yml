@@ -54,3 +54,4 @@ jobs:
           "$BIN" replay --input "$TMP_DIR/synthetic.jsonl" --strategy ma-cross --output-dir "$TMP_DIR/reports" --verify-determinism
           test -f "$TMP_DIR/reports/ma-crossover_report.json"
           test -f "$TMP_DIR/reports/ma-crossover_equity_curve.csv"
+          python scripts/verify_offline.py "$BIN"

@@ -322,7 +322,12 @@ pub fn parse_exact_decimal(raw: &RawValue) -> Result<Decimal, KrakenParseError> 
         });
     }
 
-    if unquoted.contains('e') || unquoted.contains('E') {
+    if let Some((base, _)) = unquoted.split_once(['e', 'E']) {
+        // from_scientific uses a rounding parser for the mantissa.
+        Decimal::from_str_exact(base).map_err(|e| KrakenParseError::InvalidDecimal {
+            raw: text.to_string(),
+            reason: e.to_string(),
+        })?;
         Decimal::from_scientific(unquoted).map_err(|e| KrakenParseError::InvalidDecimal {
             raw: text.to_string(),
             reason: e.to_string(),

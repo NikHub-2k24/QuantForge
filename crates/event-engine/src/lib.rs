@@ -153,8 +153,13 @@ impl ReplayEngine {
                     got: event.seq,
                 });
             }
-            if strict && event.seq != prev_seq.unwrap_or(0) + 1 {
-                return Err(ReplayError::Input(format!("sequence gap at {}", event.seq)));
+            if event.seq != prev_seq.unwrap_or(0) + 1 {
+                if strict {
+                    return Err(ReplayError::Input(format!("sequence gap at {}", event.seq)));
+                }
+                stats.book_invalidations += 1;
+                book.mark_corrupted("sequence gap");
+                last_trade = None;
             }
             prev_seq = Some(event.seq);
             match &event.payload {
