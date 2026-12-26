@@ -697,6 +697,55 @@ pub fn equity_curve_to_csv(curve: &[EquityPoint], is_synthetic: bool) -> String 
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    #[test]
+    fn prefix_rebuilds_book_without_exposing_training_events() {
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 30,
+            ..Default::default()
+        });
+        let start = 12;
+        let mut strategy = BuyAndHoldStrategy::default();
+        let result = run_after_prefix(
+            events.iter().map(Ok::<_, std::convert::Infallible>),
+            &BacktestConfig::default(),
+            &mut strategy,
+            0,
+            start,
+        )
+        .unwrap();
+        assert!(result.equity_curve[0].timestamp_ns >= events[start].local_receipt_ts_ns);
+        assert_eq!(result.equity_curve[0].position_qty, Decimal::ZERO);
+        assert!(result.report.fills[0].timestamp_ns > events[start].local_receipt_ts_ns);
+    }
+
+    #[test]
+    fn callback_failure_is_terminal() {
+        struct Failing;
+        impl super::Strategy for Failing {
+            fn name(&self) -> &str {
+                "failing"
+            }
+            fn on_event(&mut self, _: &MarketView<'_>, _: &Portfolio) -> Vec<OrderRequest> {
+                unreachable!()
+            }
+            fn decide(
+                &mut self,
+                _: &MarketView<'_>,
+                _: &Portfolio,
+                _: &[Order],
+            ) -> Result<(Vec<u64>, Vec<OrderRequest>), String> {
+                Err("cancel run".into())
+            }
+        }
+        let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 1,
+            ..Default::default()
+        });
+        assert!(
+            matches!(run_backtest(&events,&BacktestConfig::default(),&mut Failing),Err(BacktestError::Strategy(s)) if s=="cancel run")
+        );
+    }
+
     struct CompetingOrders;
     impl super::Strategy for CompetingOrders {
         fn name(&self) -> &str {

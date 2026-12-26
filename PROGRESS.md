@@ -133,3 +133,5 @@ No raw recordings or build products are committed. Keep the digest and manifest 
 Added an optional PyO3 stable ABI binding, fallible strategy callbacks and cold-start evaluation after a book-only prefix. Native extension type checking passed. SDK integration and research checks pending.
 
 Development wheel smoke tests exercised both native strategies and the new Python momentum, mean reversion and long-only market-making strategies. Added Polars/NumPy result access, rolling train-only selection and seeded circular block bootstrap. Release parity and leakage tests pending.
+
+Installed the Linux release wheel in the cloud environment. All six Python integration tests passed, including CLI parity and suffix isolation. Both saved Kraken captures returned identical reports and equity paths from JSONL and Parquet for each of the five strategies. Added wheel tests to the Ubuntu and Windows CI matrix.
