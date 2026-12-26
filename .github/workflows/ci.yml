@@ -78,3 +78,45 @@ jobs:
           BIN="target/debug/quantforge"
           if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
           QF_BIN="$BIN" python -m unittest discover -s python/tests
+
+  release-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+      - name: Audit Python research dependencies
+        if: always()
+        run: |
+          python -m pip install pip-audit
+          python -c 'import tomllib; print(*tomllib.load(open("pyproject.toml","rb"))["project"]["dependencies"],sep="\n")' > "$RUNNER_TEMP/research.txt"
+          pip-audit -r scripts/requirements-storage.txt -r "$RUNNER_TEMP/research.txt"
+      - name: Build dashboard and check private API
+        if: always()
+        run: |
+          cargo build --locked -p quantforge-api
+          cd dashboard
+          npm ci
+          npm audit --audit-level=high
+          npm run build
+          cd ..
+          target/debug/quantforge-api &
+          api=$!
+          cd dashboard
+          npm start &
+          web=$!
+          trap 'kill "$web" "$api" || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3000/api/health
+          node smoke.mjs
