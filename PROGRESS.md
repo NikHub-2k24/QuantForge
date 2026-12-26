@@ -39,7 +39,7 @@ Replay averaged 2.94 µs/event from batch time. This is not a tail-latency estim
 
 1. The initial DNS and proxy failures were resolved by granting ws.kraken.com and docs.kraken.com on the running cloud instance and using HTTP CONNECT with verified TLS. The official checksum guide confirmed the top-ten rule and reference CRC. A 15-second public BTC/USD capture produced 811 events including one snapshot, 778 updates and 30 trades. All 779 book checksums also matched an independent Python Decimal and zlib reconstruction. Both simulated strategies replayed byte-for-byte. SHA-256 was `7daa747dc33767c287e311ef6488ebbb2cd5122aa3568ae13536645b3e085065`. Captures remain in ignored cloud storage.
 2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. Configurable memory limits and out-of-core analytics remain open. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
-3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. Milestone 2 is underway. See [assumptions](ARCHITECTURE.md).
+3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. See the Milestone 2 validation below. See [assumptions](ARCHITECTURE.md).
 
 ## Resume in Codex Cloud
 
@@ -58,7 +58,7 @@ python3 scripts/profile_cli.py
 cargo bench -p quantforge-backtester --bench replay_bench -- --sample-size 10 --warm-up-time 1 --measurement-time 3
 ```
 
-## Milestone 2 in progress
+## Milestone 2 implementation
 
 Backtests now reserve pending cash, fees and inventory. Three targeted tests passed for competing orders and IOC price protection. Configure the default 100 bps cap with `--buy-protection-bps`.
 Daily metrics now suppress short histories and report annualized return, volatility, Sharpe, Sortino, Calmar, 95% historical VaR and Expected Shortfall. Added fee-inclusive round trips, win rate and profit factor. All five risk tests passed.
@@ -71,4 +71,12 @@ Run `python3 scripts/compare.py fixtures/synthetic_btcusd.jsonl data/new-compari
 
 Verified BTC/USD constraints against Kraken's public instrument snapshot. Added optional venue JSON, simulated rolling fee tiers, size-dependent impact and reversal reconciliation. Formatting, strict workspace Clippy, 45 tests, release build and offline verification passed at e4f0f8b. The reversal test reconciles a partial exit, long-to-short and short-to-long reversals, and a final close net of fees.
 
-Run python3 scripts/verify_venue.py with the synthetic fixture and both saved captures. Six deterministic buy-and-hold runs independently verified tick and lot alignment and fee arithmetic for 24 simulated fills across baseline and illustrative stress settings. The 10 bps impact and USD 1 tier threshold deliberately exercise the model. They are not exchange estimates. Longer histories are still needed for daily analytics and impact calibration.
+Run python3 scripts/verify_venue.py with the synthetic fixture and both saved captures. Six deterministic buy-and-hold runs independently verified tick and lot alignment and fee arithmetic for 24 simulated fills across baseline and illustrative stress settings. The 10 bps impact and USD 1 tier threshold deliberately exercise the model. They are not exchange estimates. Calibration of simulated impact requires additional execution observations.
+
+### Milestone 2 functional validation
+
+The release daily-risk command at 1070e87 passed 28 comparisons against independent Python Decimal calculations. The 2,192 BTC/USD observations from 2020 through 2025 yielded 2,191 daily returns. Annualized return, volatility, Sharpe, Sortino, Calmar, 95% historical VaR and Expected Shortfall matched within 1e-10 relative or absolute tolerance over the full span and separately for 2020–21, 2022–23 and 2024–25. All 46 workspace tests passed, as did formatting, strict Clippy and the release build.
+
+Kraken WS returned ten daily candles and the published cloud policy denied api.kraken.com. For the independent research check, the source was Coin Metrics, Inc., [Community BTC archive](https://github.com/coinmetrics/data/blob/f1a36afb962731c387bb03982758ab0103063da5/csv/btc.csv), time and PriceUSD columns, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Source CSV SHA-256 was `06495ff8e643432e6948b7b4686ce44fc106217287dabdc1b38351d9ddec46c3`. No dataset is bundled. Use appropriately licensed data for commercial work.
+
+This completes the functional execution, accounting and risk checks for Milestone 2. The historical cross-check validates formulas only. Queue position and market impact remain model assumptions without empirical execution calibration. Next development is Milestone 3 storage, beginning with lossless JSONL to Parquet round trips.

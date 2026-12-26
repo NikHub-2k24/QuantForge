@@ -64,3 +64,9 @@ To model a hypothetical volume discount and market impact, add these fields to a
 ```
 
 These illustrative rates do not represent a verified Kraken fee schedule. The CLI maker and taker rates apply below the first threshold.
+
+### Daily risk without simulated execution
+
+Run `target/release/quantforge daily-risk --input data/daily.json` on an ascending JSON array of UTC calendar dates and positive decimal strings. For example, `[["2024-02-28","100"],["2024-02-29","101"]]` covers one day. Missing dates, duplicate dates, reversals and nonpositive values fail validation. The command prints JSON to standard output. Short series yield null estimates under the [minimum history rules](ARCHITECTURE.md).
+
+For independently licensed data in a CSV with `time` (YYYY-MM-DD) and `PriceUSD`, run `python3 scripts/verify_daily.py data/btc.csv`. It checks the full 2020–2025 series and three nonoverlapping two-year windows against Python Decimal. The script makes no network requests. Price series describe asset risk and exclude trading costs and execution.

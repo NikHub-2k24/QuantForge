@@ -1,7 +1,7 @@
 # QuantForge roadmap
 
 1. **Core engine** — Offline and public Kraken verification passed. See [results](PROGRESS.md).
-2. **Execution and accounting** — Implemented pending reservations, delayed cancellation, passive price-time priority, daily risk metrics, round trips and scenario comparisons. Added BTC/USD venue constraints, rolling simulated fee tiers, level impact and reversal reconciliation. Longer historical validation and empirical calibration remain open.
+2. **Execution and accounting** — Implemented pending reservations, delayed cancellation, passive price-time priority, daily risk metrics, round trips and scenario comparisons. Added BTC/USD venue constraints, rolling simulated fee tiers, level impact and reversal reconciliation. Daily risk passed six-year independent validation. Empirical execution calibration remains open.
 3. **Storage and performance** — Partition immutable Parquet datasets by venue, instrument and time, add DuckDB queries, bounded report storage, configurable memory budgets and experiment manifests.
 4. **Research SDK** — PyO3 bindings, NumPy and Polars workflows, configurable momentum, mean reversion and market making, chronological train/test evaluation, walk-forward orchestration and dependence-aware Monte Carlo.
 5. **Service and dashboard** — Axum and Next.js research workflows for market visualization, replay, configuration, costs, equity, drawdown, risk, comparisons and exports.
