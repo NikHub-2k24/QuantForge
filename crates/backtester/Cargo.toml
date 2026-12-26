@@ -16,6 +16,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+quantforge-storage.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 quantforge-orderbook.workspace = true

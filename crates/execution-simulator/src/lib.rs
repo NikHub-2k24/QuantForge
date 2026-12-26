@@ -351,6 +351,23 @@ impl ExecutionSimulator {
         Ok(id)
     }
 
+    /// Immediate simulated cancellation, including orders still in flight.
+    pub fn cancel_order(&mut self, id: u64) -> bool {
+        let Some(index) = self.open_orders.iter().position(|o| o.id == id) else {
+            return false;
+        };
+        self.canceled_unfilled_qty += self.open_orders.remove(index).remaining_qty();
+        true
+    }
+
+    /// Queue position cannot be inferred across a feed gap.
+    pub fn invalidate_book(&mut self) {
+        for order in self.open_orders.drain(..) {
+            self.canceled_unfilled_qty += order.remaining_qty();
+        }
+        self.liquidity.reset();
+    }
+
     /// Processes a book update/snapshot against ready orders (never fills on unsynchronized books).
     pub fn on_book(&mut self, sim_time_ns: i64, book: &OrderBook) -> Vec<Fill> {
         self.liquidity.sync_book(book);
@@ -490,11 +507,12 @@ impl ExecutionSimulator {
             if order.remaining_qty() <= Decimal::ZERO {
                 break;
             }
+            let exec_px = self.apply_adverse_slippage(order.side, level.price);
             if order.order_type == OrderType::Limit {
                 let limit_px = order.limit_price.expect("limit price validated");
                 let crosses = match order.side {
-                    OrderSide::Buy => level.price <= limit_px,
-                    OrderSide::Sell => level.price >= limit_px,
+                    OrderSide::Buy => exec_px <= limit_px,
+                    OrderSide::Sell => exec_px >= limit_px,
                 };
                 if !crosses {
                     break;
@@ -508,7 +526,7 @@ impl ExecutionSimulator {
             self.liquidity
                 .consume(book_side, level.price, level.qty, fill_qty);
             order.filled_qty += fill_qty;
-            let exec_px = self.apply_adverse_slippage(order.side, level.price);
+
             let is_partial = order.remaining_qty() > Decimal::ZERO;
             fills.push(self.build_fill(
                 order,
@@ -579,6 +597,33 @@ mod tests {
     use super::*;
     use quantforge_market_data::TradeOrderType;
     use rust_decimal_macros::dec;
+
+    #[test]
+    fn slippage_respects_limit_and_cancel_preserves_remaining_qty() {
+        let book = sample_book();
+        let mut sim = ExecutionSimulator::new(ExecutionConfig {
+            latency_ns: 0,
+            extra_taker_slippage_bps: dec!(10),
+            ..Default::default()
+        });
+        let id = sim
+            .submit_order(
+                OrderRequest {
+                    side: OrderSide::Buy,
+                    order_type: OrderType::Limit,
+                    qty: dec!(1),
+                    limit_price: Some(dec!(100)),
+                    time_in_force: TimeInForce::GTC,
+                    tag: String::new(),
+                },
+                0,
+            )
+            .unwrap();
+        assert!(sim.on_book(0, &book).is_empty());
+        assert!(sim.cancel_order(id));
+        assert!(!sim.cancel_order(id));
+        assert_eq!(sim.canceled_unfilled_qty(), dec!(1));
+    }
 
     fn sample_book() -> OrderBook {
         let mut book = OrderBook::new("BTC/USD", 10).unwrap();

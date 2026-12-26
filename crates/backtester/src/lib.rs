@@ -300,6 +300,10 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
     type Error = PortfolioError;
 
     fn on_market_event(&mut self, view: &MarketView<'_>) -> Result<(), Self::Error> {
+        if !view.orderbook.is_synchronized() {
+            self.sim.invalidate_book();
+            return Ok(());
+        }
         let mut fills = Vec::new();
         match &view.event.payload {
             EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. } => {
@@ -311,18 +315,20 @@ impl<'a, S: Strategy> EventHandler for BacktestDriver<'a, S> {
             _ => {}
         }
 
+        let traded = !fills.is_empty();
         for fill in fills {
-            if self.portfolio.apply_fill(&fill).is_err() {
-                self.rejected_fills += 1;
-            }
+            // Never publish a report with fills missing from the cash ledger.
+            self.portfolio.apply_fill(&fill)?;
         }
 
         // Mark portfolio to market on synchronized L2 mid-price.
         if let Some(mid) = view.orderbook.mid_price() {
-            if matches!(
-                view.event.payload,
-                EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
-            ) {
+            if traded
+                || matches!(
+                    view.event.payload,
+                    EventPayload::BookSnapshot { .. } | EventPayload::BookUpdate { .. }
+                )
+            {
                 self.portfolio.mark_to_market(view.sim_time_ns, mid)?;
             }
 
@@ -368,6 +374,12 @@ pub fn run_backtest_stream<
     strategy: &mut S,
     speed: u32,
 ) -> Result<BacktestOutcome, BacktestError> {
+    if cfg.execution.latency_ns < 0
+        || cfg.execution.extra_taker_slippage_bps < Decimal::ZERO
+        || cfg.execution.extra_taker_slippage_bps >= Decimal::from(10000)
+    {
+        return Err(BacktestError::Replay("invalid latency or slippage".into()));
+    }
     let engine = ReplayEngine::new(ReplayConfig {
         symbol: cfg.symbol.clone(),
         depth: cfg.book_depth,
@@ -470,6 +482,63 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use quantforge_market_data::{SyntheticFixtureConfig, generate_synthetic_btcusd_events};
+
+    #[test]
+    fn final_passive_fill_marks_equity_and_fees() {
+        use quantforge_market_data::{TradeData, TradeOrderType, TradeSide};
+        use rust_decimal_macros::dec;
+        struct Passive;
+        impl super::Strategy for Passive {
+            fn name(&self) -> &str {
+                "passive"
+            }
+            fn on_event(&mut self, v: &MarketView<'_>, _: &Portfolio) -> Vec<OrderRequest> {
+                if v.seq != 1 {
+                    return vec![];
+                }
+                vec![OrderRequest {
+                    side: OrderSide::Buy,
+                    order_type: OrderType::Limit,
+                    qty: dec!(0.1),
+                    limit_price: Some(dec!(99)),
+                    time_in_force: TimeInForce::GTC,
+                    tag: String::new(),
+                }]
+            }
+        }
+        use quantforge_orderbook::{PriceLevel, compute_kraken_checksum_from_levels};
+        let bids = vec![PriceLevel::new(dec!(99), dec!(1))];
+        let asks = vec![PriceLevel::new(dec!(101), dec!(1))];
+        let checksum = Some(compute_kraken_checksum_from_levels(&bids, &asks));
+        let mut events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+            steps: 3,
+            ..Default::default()
+        });
+        events.truncate(3);
+        events[0].payload = EventPayload::BookSnapshot {
+            depth: 10,
+            bids,
+            asks,
+            checksum,
+        };
+        events[1].payload = EventPayload::BookUpdate {
+            bids: vec![],
+            asks: vec![],
+            checksum,
+        };
+        events[2].payload = EventPayload::Trade(TradeData {
+            trade_id: 1,
+            side: TradeSide::Sell,
+            price: dec!(99),
+            qty: dec!(1.1),
+            ord_type: TradeOrderType::Market,
+        });
+        let mut cfg = BacktestConfig::default();
+        cfg.execution.latency_ns = 0;
+        let result = run_backtest(&events, &cfg, &mut Passive).unwrap();
+        assert_eq!(result.report.metrics.total_fees_paid_usd, dec!(0.01584));
+        assert_eq!(result.report.metrics.net_pnl_usd, dec!(0.08416));
+    }
 
     #[test]
     fn deterministic_replay_produces_identical_json_and_equity_curve() {

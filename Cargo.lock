@@ -904,6 +904,7 @@ dependencies = [
  "quantforge-orderbook",
  "quantforge-portfolio",
  "quantforge-risk",
+ "quantforge-storage",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",

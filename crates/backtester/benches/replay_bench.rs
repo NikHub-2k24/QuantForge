@@ -61,5 +61,81 @@ fn bench_full_backtest(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_replay_and_orderbook, bench_full_backtest);
+fn bench_update_and_storage(c: &mut Criterion) {
+    use quantforge_market_data::{EventPayload, EventSource};
+    use quantforge_orderbook::OrderBook;
+    use quantforge_storage::{EventReader, sha256_sidecar_path, write_events_jsonl};
+    let events = generate_synthetic_btcusd_events(&SyntheticFixtureConfig {
+        seed: 42,
+        steps: 5000,
+        ..Default::default()
+    });
+    let mut book = OrderBook::new("BTC/USD", 10).unwrap();
+    let EventPayload::BookSnapshot {
+        bids,
+        asks,
+        checksum,
+        ..
+    } = &events[0].payload
+    else {
+        unreachable!()
+    };
+    book.apply_snapshot(bids, asks, *checksum, None).unwrap();
+    let updates: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            EventPayload::BookUpdate {
+                bids,
+                asks,
+                checksum,
+            } => Some((bids, asks, *checksum)),
+            _ => None,
+        })
+        .collect();
+    let mut group = c.benchmark_group("book_updates");
+    group.throughput(Throughput::Elements(updates.len() as u64));
+    group.bench_function("crc32", |b| {
+        b.iter_batched(
+            || book.clone(),
+            |mut book| {
+                for &(bids, asks, checksum) in &updates {
+                    book.apply_update(bids, asks, checksum, None).unwrap();
+                }
+                black_box(book)
+            },
+            criterion::BatchSize::SmallInput,
+        )
+    });
+    group.finish();
+    let path = std::env::temp_dir().join(format!("quantforge-bench-{}.jsonl", std::process::id()));
+    write_events_jsonl(
+        &path,
+        "BTC/USD",
+        EventSource::SyntheticFixture,
+        &events,
+        Some(0),
+    )
+    .unwrap();
+    let mut group = c.benchmark_group("jsonl_read");
+    group.throughput(Throughput::Bytes(path.metadata().unwrap().len()));
+    group.bench_function("decode_sha256", |b| {
+        b.iter(|| {
+            let mut reader = EventReader::open(&path, true).unwrap();
+            for event in &mut reader {
+                black_box(event.unwrap());
+            }
+            black_box(reader.digest().unwrap());
+        })
+    });
+    group.finish();
+    std::fs::remove_file(sha256_sidecar_path(&path)).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+criterion_group!(
+    benches,
+    bench_update_and_storage,
+    bench_replay_and_orderbook,
+    bench_full_backtest
+);
 criterion_main!(benches);
