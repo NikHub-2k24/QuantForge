@@ -14,7 +14,7 @@ The pushed baseline contained 11 crates, CI for Ubuntu and Windows, Criterion, K
 
 ## Verification
 
-Formatting, strict all-target Clippy, 32 workspace tests and the optimized build passed. The loopback WebSocket test exercised malformed input, reconnect, a bad CRC, unsubscribe, resubscribe and recovery. The embedded Kraken reference checksum was 3310070434. The offline verification script is included in the CI workflow. Cloud Linux results do not certify Windows.
+Formatting, strict all-target Clippy, 32 workspace tests and the optimized build passed. The loopback WebSocket test exercised malformed input, reconnect, a bad CRC, unsubscribe, resubscribe and recovery. The embedded Kraken reference checksum was 3310070434. The offline verification script is included in the CI workflow. [Hosted CI for e113ea5](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/51932138113) passed on both Ubuntu and Windows.
 
 The synthetic seed-42 run reproduced the tracked fixture digest `7a7532d722bab3b22252aa37cdf9e7e3597fbcb75393154065f80d82b1eaec18`. Strict inspection counted 1 snapshot, 400 updates and 286 trades with zero checksum failures. Tampering failed SHA-256 verification. A deliberately corrupted fixture failed strict CRC validation and recovered to a second snapshot in diagnostic mode.
 
@@ -37,7 +37,7 @@ Replay averaged 2.94 µs/event from batch time. This is not a tail-latency estim
 
 1. Two public 15-second BTC/USD attempts failed DNS resolution for ws.kraken.com. Each produced four reconnect notices and zero market events. Strict inspection rejected the status-only log. The official guide returned HTTP 403. Recheck current exchange documentation and repeat the [public capture](README.md) in a network-enabled cloud environment. Confirm actual snapshots, updates, timestamps and CRCs, review any gaps and run both strategies twice. No private keys are needed.
 2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. Configurable memory limits and out-of-core analytics remain open. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
-3. Confirm hosted CI on both platforms. Complete the live gate before progressing to advanced execution. See [assumptions](ARCHITECTURE.md) for pending-order, queue and annualization limitations.
+3. The enforced cloud proxy denied Kraken with HTTP 403. The published configuration disallowed adding ws.kraken.com and docs.kraken.com. Once the cloud environment permits the feed, run `python3 scripts/verify_live.py`. Negative checks rejected both the synthetic log and the reconnect-only capture. The live success path remains unverified. Complete the live gate before progressing to advanced execution. See [assumptions](ARCHITECTURE.md) for pending-order, queue and annualization limitations.
 
 ## Resume in Codex Cloud
 

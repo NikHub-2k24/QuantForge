@@ -30,3 +30,5 @@ target/release/quantforge inspect --input data/live.jsonl --depth 10 --strict
 ```
 
 Match the recording depth on replay. Keep the adjacent SHA-256 file. A status-only recording fails the CLI check. Review disconnects and invalidations before using a capture. See [validation and resumption](PROGRESS.md), [architecture and financial conventions](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
+
+For the complete live check, run `python3 scripts/verify_live.py` from the repository root after the release build. It records 15 seconds in a new ignored directory under data/, checks strict integrity, requires timestamped updates and trades without feed interruption, and verifies deterministic replay for both strategies. A quiet interval can be inconclusive. Pass a saved depth-10 BTC/USD JSONL path to reuse a cloud capture with its sidecar. Source labels cannot authenticate the origin of a third-party log.
