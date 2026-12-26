@@ -1,6 +1,6 @@
 # Milestone 1 recovery
 
-**Offline validation passed. Live Kraken verification remains open.** Work continued from 6ae1279 on feat/milestone-1-core-engine. The tested Rust code is at d025c3e. All compilation and measurements ran in Codex Cloud on Linux, with two CPU cores, 8 GiB RAM, two Cargo jobs and Rust 1.101.0.
+**Milestone 1 passed offline and live Kraken validation.** Work continued from 6ae1279 on feat/milestone-1-core-engine. The proxy-enabled recorder is at c1d6b71. All compilation and measurements ran in Codex Cloud on Linux, with two CPU cores, 8 GiB RAM, two Cargo jobs and Rust 1.101.0.
 
 ## Audit and completed work
 
@@ -20,6 +20,8 @@ The synthetic seed-42 run reproduced the tracked fixture digest `7a7532d722bab3b
 
 Unpaced and 1000× runs produced identical JSON and CSV bytes. Python Decimal independently reconciled cash, positions, fees and equity from exported fills. On synthetic USD 100,000 starting capital, MA crossover had four simulated fills and closed at USD 99,499.9652. Buy-and-hold had one and closed at USD 99,766.2011. These are accounting checks only.
 
+The final release build repeated the live test on 167 new events, including 158 book updates and six trades. Both captures had zero CRC failures, parser errors, reconnects and timestamp regressions. All 159 additional CRCs matched independently. Both strategies again reproduced identical reports. All 32 tests and strict Clippy passed locally in Codex Cloud.
+
 ## Measurements
 
 Seed 42, depth 10, 5,000 steps, 8,489 synthetic events. Criterion central estimates and reported intervals from 10 samples, 1 s warm-up and 3 s target per case. Shared machines vary. These are throughput measurements, with no exchange or network latency included.
@@ -35,9 +37,9 @@ Replay averaged 2.94 µs/event from batch time. This is not a tail-latency estim
 
 ## Known limitations and next steps
 
-1. Two public 15-second BTC/USD attempts failed DNS resolution for ws.kraken.com. Each produced four reconnect notices and zero market events. Strict inspection rejected the status-only log. The official guide returned HTTP 403. Recheck current exchange documentation and repeat the [public capture](README.md) in a network-enabled cloud environment. Confirm actual snapshots, updates, timestamps and CRCs, review any gaps and run both strategies twice. No private keys are needed.
+1. The initial DNS and proxy failures were resolved by granting ws.kraken.com and docs.kraken.com on the running cloud instance and using HTTP CONNECT with verified TLS. The official checksum guide confirmed the top-ten rule and reference CRC. A 15-second public BTC/USD capture produced 811 events including one snapshot, 778 updates and 30 trades. All 779 book checksums also matched an independent Python Decimal and zlib reconstruction. Both simulated strategies replayed byte-for-byte. SHA-256 was `7daa747dc33767c287e311ef6488ebbb2cd5122aa3568ae13536645b3e085065`. Captures remain in ignored cloud storage.
 2. Inspect and replay stream input, but backtests retain fills, trade IDs and equity history. The generator also builds its fixture in memory. Configurable memory limits and out-of-core analytics remain open. Sequence checks cannot detect exchange messages lost before local numbering. CRC covers only the top ten levels.
-3. The enforced cloud proxy denied Kraken with HTTP 403. The published configuration disallowed adding ws.kraken.com and docs.kraken.com. Once the cloud environment permits the feed, run `python3 scripts/verify_live.py`. Negative checks rejected both the synthetic log and the reconnect-only capture. The live success path remains unverified. Complete the live gate before progressing to advanced execution. See [assumptions](ARCHITECTURE.md) for pending-order, queue and annualization limitations.
+3. Repeat with `python3 scripts/verify_live.py`. Short captures verify transport and reconstruction only. Next work is pending-order cash and inventory reservation. See [assumptions](ARCHITECTURE.md).
 
 ## Resume in Codex Cloud
 
