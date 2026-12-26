@@ -19,6 +19,75 @@ use tokio::time::{Instant, timeout};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{error, info, warn};
+type Feed =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Tunnel the public Kraken connection through an HTTP proxy when configured.
+/// Custom endpoints (including local test servers) retain the direct transport.
+async fn connect_feed(url: &str) -> Result<Feed, Box<dyn std::error::Error + Send + Sync>> {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::{Connector, client_async_tls_with_config, tungstenite::http::Uri};
+    let proxy = std::env::var("https_proxy")
+        .or_else(|_| std::env::var("HTTPS_PROXY"))
+        .unwrap_or_default();
+    let bypass = std::env::var("no_proxy")
+        .or_else(|_| std::env::var("NO_PROXY"))
+        .unwrap_or_default();
+    if url != KRAKEN_WS_V2_URL
+        || proxy.is_empty()
+        || bypass.split(',').any(|s| {
+            matches!(
+                s.trim().trim_start_matches('.'),
+                "*" | "kraken.com" | "ws.kraken.com"
+            )
+        })
+    {
+        return Ok(connect_async(url).await?.0);
+    }
+    let uri: Uri = proxy.parse().map_err(|_| "invalid HTTPS_PROXY")?;
+    if uri.scheme_str() != Some("http") || uri.authority().is_some_and(|a| a.as_str().contains('@'))
+    {
+        return Err("expected an HTTP proxy without embedded credentials".into());
+    }
+    let mut stream = tokio::net::TcpStream::connect((
+        uri.host().ok_or("missing proxy host")?,
+        uri.port_u16().unwrap_or(80),
+    ))
+    .await?;
+    stream
+        .write_all(b"CONNECT ws.kraken.com:443 HTTP/1.1\r\nHost: ws.kraken.com:443\r\n\r\n")
+        .await?;
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        if header.len() >= 16384 {
+            return Err("oversized CONNECT response".into());
+        }
+        header.push(stream.read_u8().await?);
+    }
+    if header.split(|&b| b == b' ').nth(1) != Some(b"200") {
+        return Err("proxy rejected Kraken CONNECT".into());
+    }
+    let connector = if let Some(path) = std::env::var_os("SSL_CERT_FILE") {
+        let certs = CertificateDer::pem_file_iter(path)?.collect::<Result<Vec<_>, _>>()?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add_parsable_certificates(certs);
+        let tls = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .ok_or("missing TLS provider")?
+                .clone(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        Some(Connector::Rustls(std::sync::Arc::new(tls)))
+    } else {
+        None
+    };
+    Ok(client_async_tls_with_config(url, stream, None, connector)
+        .await?
+        .0)
+}
 
 /// Configuration for [`KrakenRecorder`].
 #[derive(Debug, Clone)]
@@ -150,12 +219,12 @@ impl KrakenRecorder {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let connect_res = timeout(
                 remaining.min(Duration::from_secs(10)),
-                connect_async(&self.cfg.ws_url),
+                connect_feed(&self.cfg.ws_url),
             )
             .await;
 
             let mut ws = match connect_res {
-                Ok(Ok((stream, _resp))) => {
+                Ok(Ok(stream)) => {
                     info!(url = %self.cfg.ws_url, symbol = %self.cfg.symbol, "connected to Kraken WS v2");
                     backoff = self.cfg.initial_backoff;
                     emit(
