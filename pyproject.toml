@@ -8,7 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.10"
 description = "Deterministic QuantForge market replay and research"
 license = { file = "LICENSE" }
-dependencies = ["numpy>=1.26,<3", "polars>=1.20,<2"]
+dependencies = ["numpy>=1.26,<3", "polars>=1.20,<3"]
 
 [tool.maturin]
 manifest-path = "crates/python-bindings/Cargo.toml"
