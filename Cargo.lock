@@ -1271,7 +1271,7 @@ dependencies = [
  "futures-util",
  "quantforge-orderbook",
  "rand 0.9.5",
- "rand_chacha 0.9.0",
+ "rand_chacha 0.10.1",
  "rust_decimal",
  "rust_decimal_macros",
  "rustls",
@@ -1330,7 +1330,7 @@ dependencies = [
  "quantforge-execution-simulator",
  "quantforge-portfolio",
  "rand 0.9.5",
- "rand_chacha 0.9.0",
+ "rand_chacha 0.10.1",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
@@ -1429,6 +1429,16 @@ checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
 dependencies = [
  "ppv-lite86",
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "436542124ba846055e06bed3f40c2705a86c310daa8bb89c8304ff34f0e4a69c"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
