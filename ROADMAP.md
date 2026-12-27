@@ -12,4 +12,6 @@
 
 9. **Research workspace** — [Validation notes](PROGRESS.md#milestone-9-validation). Interactive charts, watchlists, saved experiments, execution analysis and paper accounting. Future work includes on-demand native-resolution historical zoom, persistent paper portfolios and server-side pagination of depth timelines.
 
+10. **Strategy Lab** — [Validation notes](PROGRESS.md#milestone-10-validation). Local Python editing, isolated historical execution and comparisons. Future work includes independent sandbox review, stronger VM isolation and larger research runs with controlled resource budgets.
+
 Validate each milestone before starting the next. No real-money trading is in scope.

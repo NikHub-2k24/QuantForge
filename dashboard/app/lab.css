@@ -221,3 +221,31 @@
     height: 47vh;
   }
 }
+.labside .runbox .primary:disabled {
+  cursor: not-allowed;
+}
+.lab .log > button:last-child {
+  color: #c3b4ff;
+  padding: 2px;
+}
+.lab .log pre {
+  margin-bottom: 5px;
+}
+.labresults .scroll {
+  max-height: 360px;
+}
+@media (max-width: 650px) {
+  .lab .cm-scroller {
+    font-size: 12px;
+  }
+  .labside section:first-child {
+    margin-top: 8px;
+  }
+  .edittools button {
+    font-size: 11px;
+    padding: 5px;
+  }
+  .lab .log pre {
+    font-size: 12px;
+  }
+}

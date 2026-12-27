@@ -251,3 +251,54 @@ Use the mouse wheel to zoom, drag to pan, drag the lower-right resize handle to 
 Candle returns use closing equity. Sharpe uses sample standard deviation and Sortino uses root mean squared negative returns across all bars, both annualized on a 365-day basis with zero hurdle. Exposure is the share of bars held. Win rate and profit factor use completed positions after costs. A zero denominator yields no ratio. Each simulated candle order has one fill. Depth simulations may produce partial fills or rejections.
 
 Charts use [TradingView Lightweight Charts™](https://www.tradingview.com/), Copyright (с) 2025 TradingView, Inc., under [Apache 2.0](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/LICENSE). Inter is bundled via Fontsource. Icons use Lucide.
+
+## Strategy Lab
+
+Open **Strategy Lab** in the sidebar. CodeMirror and Ruff WebAssembly provide editing, syntax feedback and formatting in the browser. Each tab is a standalone Python file. Drafts, settings and the last 30 explicit checkpoints per file live in IndexedDB on the current origin. Use Export for a portable .py copy. Saving an experiment separately stores its source, inputs and comparison record in this browser's local storage. Avoid pasting credentials into strategies or sharing exports containing private logic.
+
+### First strategy
+
+1. Choose **Open example → Buy and hold**, give it a filename, and select a candle dataset. Try Binance BTC/USDT, 1 January to 31 March 2025, 1h. If unavailable, import the months under Data Management first.
+2. Change fraction to 0.5. Press Ctrl+Enter. The first completed candle signals an entry at the following open. Inspect the console, then choose View last results and Fills. No last-bar decision receives a fabricated execution.
+3. Change the strategy to the example below. Ctrl+Space suggests methods. Ctrl+Shift+F formats the file and Ctrl+S saves a version. Select a diagnostic or jump to a runtime error line to debug.
+4. Save each result with a different name. **Strategy Comparison** overlays the runs. **Restore experiment** opens a new draft with the stored source and settings. Rerun against the same local files and confirm the fingerprints. Full JSON contains the submitted configuration and all fills. Fills CSV lists executions. Summary CSV and JSON are separate.
+
+```python
+# @param period int 20 2 100
+# @param fraction decimal 0.5 0.01 1
+
+def on_candle(ctx, bar):
+    mean = ctx.sma(ctx.params.period)
+    if mean is None:
+        return
+    if bar.close > mean:
+        ctx.buy(ctx.params.fraction)
+    else:
+        ctx.sell()
+```
+
+A parameter declaration contains a name, type and default. Numeric types take inclusive bounds. Use `# @param verbose bool true` or `# @param basis enum close close average` for booleans and choices. The integrated SDK reference and ten templates cover lifecycle, indicators, entry, exit, risk and cancellation. Inputs are validated on the server. Use deterministic logic and Decimal-compatible prices.
+
+| Capability | Candles | Recorded book or synthetic fixture |
+|---|---|---|
+| Handler | on_candle(ctx, bar) | Add # @mode book and on_book(ctx, event) or on_trade(ctx, trade) |
+| Decisions | Buy a fraction of the allocation from flat, sell all, or do nothing | Market IOC or limit GTC, cancellation by order ID |
+| Execution | Next open with adverse slippage and fee, no depth | Native replay with latency, depth, queue estimates and partial fills |
+| Risk | Maximum allocation and optional drawdown stop | Native notional, position and drawdown checks, no shorting |
+| Benchmark | Full buy and hold | Cash with zero interest |
+| Studies | Closed bars through now, None during warm-up | Use current bids, asks and event payload to build event studies |
+
+Both modes support initialize(ctx), finish(ctx), ctx.log(message), cash, position, equity and fees. Book receipt times select an inclusive UTC range. The default is the first minute or the shorter available recording. The fee input applies to both maker and taker fills. The book chart uses one-second observed trade prints. Positions and curves are sampled. Execution exports include all fills for successful runs. The chart overlays at most the last 300. Short replays can lack sufficient history for risk ratios.
+
+### Cloud runner setup
+
+Execution is off by default. The prepared private preview has it enabled. A fresh cloud environment requires Linux x86-64, rootless Docker with seccomp, Python 3.12, the installed QuantForge research wheel, DuckDB and the current workspace sources. Use the existing SDK setup and run the following from the repository root on the cloud machine. Do not expose this API publicly.
+
+```bash
+docker pull python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
+.venv/bin/python scripts/lab_runner.py --probe
+QF_LAB=1 .venv/bin/python -m unittest discover -s scripts -p test_lab.py
+QF_LAB=1 target/release/quantforge-api
+```
+
+Guest limits are 6 CPU seconds, 128 MiB virtual address space, one process and a 24-second host transport deadline. The UI reports overall wall time and host worker peak RSS separately. Limit runs to 20,000 candles or 100,000 raw book events. Shorten the range for busy markets. Book jobs above 10,000 fills fail explicitly. Logs retain up to 200 messages. Packages, external network and filesystem access are unavailable to strategy code. If the isolated runtime is unavailable use the local editor, export and predefined strategies in Strategy Backtesting. Never run unreviewed .py files through the trusted host SDK.

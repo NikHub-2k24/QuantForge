@@ -108,3 +108,22 @@ class History(unittest.TestCase):
         self.assertEqual(m["turnover"], 70)
         self.assertTrue(m["stopped"])
         self.assertFalse(r["hold"]["stopped"])
+
+    def test_strategy_decisions_match_builtin_without_future_rows(self):
+        prices = [10, 11, 13, 15, 17, 10, 8, 9, 12, 15, 20]
+        rows = [(i * 60, D(v), D(v), D(v), D(v), D(1)) for i, v in enumerate(prices)]
+        seen = []
+
+        def crossover(state):
+            seen.append(int(state["bar"]["close"]))
+            self.assertEqual(seen, prices[: len(seen)])
+            if len(seen) < 3:
+                return None
+            return D(int(sum(seen[-2:]) * 3 > sum(seen[-3:]) * 2))
+
+        args = (rows, len(rows), D(100), D(".001"), D(".0002"), 2, 3)
+        standard = compare(*args)
+        custom = compare(*args, decide=crossover)
+        self.assertEqual(custom["cross"], standard["cross"])
+        self.assertEqual(custom["hold"], standard["hold"])
+        self.assertEqual(seen, prices)

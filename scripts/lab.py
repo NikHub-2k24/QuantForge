@@ -1,6 +1,6 @@
 """Trusted adapter between a bounded guest and the existing simulation engines."""
 
-import hashlib, json, os, sys, time, resource, re
+import hashlib, json, sys, time, resource, re
 from pathlib import Path
 from decimal import Decimal as D
 from lab_runner import isolated, parameters, IMAGE, GUEST
@@ -185,7 +185,8 @@ def candle(p, g):
         pair=d["pair"],
         synthetic=False,
         dataset=digest.hexdigest(),
-        engine="candles-v10",
+        engine="candles-v10-"
+        + hashlib.sha256(Path("scripts/candles.py").read_bytes()).hexdigest()[:12],
         chart=result["chart"],
         curve=result["chart"],
         count=total,

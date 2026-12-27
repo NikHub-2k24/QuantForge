@@ -198,7 +198,10 @@ export function Controls({
       const r = await response.json();
       if (current.current !== token) return;
       if (r.error) throw Error(r.error);
-      receive({ ...r, input: { ...draft, config } });
+      receive({
+        ...r,
+        input: { name: draft.name, source: draft.source, config },
+      });
       report(
         [
           "Completed · " +
@@ -329,7 +332,19 @@ export function Controls({
             onClick={async () => {
               if (current.current) {
                 report("Cancellation requested…");
-                await post("/cancel", current.current);
+                const id = current.current;
+                try {
+                  for (let n = 0; n < 4 && current.current === id; n++) {
+                    const response = await post("/cancel", id);
+                    if (response.ok) return;
+                    await new Promise((r) => setTimeout(r, 250));
+                  }
+                } catch {
+                  if (id === current.current)
+                    error(
+                      "Cancellation could not be confirmed. The execution deadline still applies.",
+                    );
+                }
               }
             }}
           >
@@ -347,6 +362,11 @@ export function Controls({
           </button>
         )}
       </form>
+      {!config[mode] && enabled && (
+        <p role="alert">
+          Choose an available dataset. Use Data Management for imports.
+        </p>
+      )}
       <small className="inline">
         <ShieldCheck />
         {enabled === false
@@ -445,6 +465,16 @@ export function LabResults({ r }: { r: LabResult }) {
         </em>
         <small>{period} UTC</small>
       </h2>
+      {c.priorDataset && (
+        <p role="status">
+          {c.priorDataset !== r.dataset ||
+          c.priorEngine !== r.engine ||
+          c.priorSDK !== r.sdkHash ||
+          c.priorSource !== r.sourceHash
+            ? "Source, data or runtime differs from the saved experiment."
+            : "Source, data and runtime match the saved experiment. Check parameter changes separately."}
+        </p>
+      )}
       <div className="facts">
         {Object.entries({
           "Net P&L": r.pnl,

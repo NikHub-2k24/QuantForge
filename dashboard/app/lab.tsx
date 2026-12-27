@@ -43,6 +43,7 @@ const hints: Record<string, string> = {
   on_book: "on_book(ctx, event)",
   on_candle: "on_candle(ctx, bar)",
   initialize: "initialize(ctx)",
+  close: "close(ago=0) · Historical candle close",
   finish: "finish(ctx)",
 };
 export type Config = Record<string, number | string | boolean>;
@@ -299,7 +300,13 @@ export default function Lab() {
           onChange={(e) => {
             const a = saved[+e.target.value]?.lab;
             if (a)
-              create(a.source, "restored_" + files.length + ".py", a.config);
+              create(a.source, "restored_" + files.length + ".py", {
+                ...a.config,
+                priorDataset: a.datasetHash,
+                priorEngine: a.engine,
+                priorSDK: a.sdkHash,
+                priorSource: a.sourceHash,
+              });
           }}
         >
           <option value="">Restore experiment…</option>
@@ -400,6 +407,15 @@ export default function Lab() {
               <Terminal /> Console · {errors.length} diagnostics
             </summary>
             <pre>{message}</pre>
+            {result && (
+              <button
+                onClick={() =>
+                  document.querySelector(".labresults")?.scrollIntoView()
+                }
+              >
+                ↓ View last results
+              </button>
+            )}
             {errors.slice(0, 60).map((e, i) => (
               <button key={i} onClick={() => jump(e.start_location.row)}>
                 L{e.start_location.row} · {e.message}

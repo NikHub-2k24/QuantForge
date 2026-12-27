@@ -219,3 +219,11 @@ The new workspace keeps the Rust simulation and Parquet inputs. Replaying the ho
 - Chromium reported 5.9 MiB JavaScript heap on the initial overview. A separate five-cycle Market Explorer to Settings test used DOM clicks without retaining automation element handles. After garbage collection each Settings view measured 175 DOM nodes and 308 listeners. Used JS heap went from 4.0 to 4.4 MiB. These are short-run heap samples, excluding browser process and GPU memory.
 
 Remaining limits include browser-local experiment storage, chart grouping, an in-memory session wallet, bounded execution overlays and the existing recording cap. The archive watchlist covers historical instruments. The live selector is limited to supported Kraken pairs. The depth timeline still transfers timestamp and trade arrays for the selected recording. The native report export retains its full curve. No continuous browser soak, physical touchscreen or remote object-store test was performed.
+
+## Milestone 10 validation
+
+Strategy Lab adds browser-local Python files, version recovery, templates, SDK help, isolated candle and depth simulations, diagnostics and experiment comparison. The production browser check covered draft refresh, restoration, CSV export, cancellation and a narrow viewport.
+
+On Binance BTC/USDT from January through March 2025, the custom 10/30 hourly crossover matched the built-in strategy across all 2,160 candles and 95 fills. Starting with 10,000 USDT at 10 bp fees and 2 bp slippage produced 7,983.72013844 USDT after 848.18473635 USDT in fees, with 27.08% maximum drawdown. These results describe a historical simulation only.
+
+The cloud isolation suite exercises denied host access, syntax errors, resource exhaustion, cancellation and cleanup. Run it separately on an enabled Linux host using the README instructions. Ordinary cross-platform CI does not establish container isolation.

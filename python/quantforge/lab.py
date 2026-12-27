@@ -21,6 +21,9 @@ class Context:
         for key in ("cash", "position", "equity", "fees"):
             setattr(self, key, D(str(state[key])))
         self.time_ns = state["time_ns"]
+        self.receipt_ns = state.get("receipt_ns")
+        self.exchange_ns = state.get("exchange_ns")
+        self.seq = state.get("seq")
         if self.mode == "candle":
             b = SimpleNamespace(**{k: D(str(v)) for k, v in state["bar"].items()})
             self.closes.append(b.close)
@@ -54,7 +57,12 @@ class Context:
 
     def order(self, side, qty, limit=None):
         self.actions.append(
-            ["order", side, str(qty), None if limit is None else str(limit)]
+            [
+                "order",
+                side,
+                format(D(str(qty)), "f"),
+                None if limit is None else format(D(str(limit)), "f"),
+            ]
         )
 
     def cancel(self, order_id):

@@ -125,13 +125,17 @@ class Guest:
         return r
 
 
-@contextmanager
-def isolated(cancel):
+def check_runtime():
     info = subprocess.check_output(
         ["docker", "info", "--format", "{{json .SecurityOptions}}"], timeout=4
     )
     if b"name=rootless" not in info or b"name=seccomp" not in info:
         raise ValueError("Rootless Docker with seccomp required")
+
+
+@contextmanager
+def isolated(cancel):
+    check_runtime()
     name = "qf-lab-" + uuid.uuid4().hex
     args = [
         "docker",
@@ -185,3 +189,13 @@ def isolated(cancel):
                 finally:
                     if proc.poll() is None:
                         proc.kill()
+
+
+if __name__ == "__main__":
+    check_runtime()
+    subprocess.run(
+        ["docker", "image", "inspect", IMAGE],
+        stdout=subprocess.DEVNULL,
+        check=True,
+        timeout=4,
+    )

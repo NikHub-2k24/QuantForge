@@ -67,6 +67,7 @@ class ResearchTests(unittest.TestCase):
         first = q.backtest(self.source, Probe, start=80, end=160, config=CFG)
         self.assertEqual([s["seq"] for s in observed], list(range(81, 161)))
         self.assertEqual(observed[0]["position"], 0)
+        self.assertEqual(observed[0]["receipt_ns"], json.loads(self.source.read_bytes().splitlines()[81])["local_receipt_ts_ns"])
         self.assertIsInstance(observed[0]["asks"][0]["price"], Decimal)
         self.assertGreater(first.report["fills"][0]["timestamp_ns"], observed[0]["time_ns"])
         shorter = self.root / "short.jsonl"

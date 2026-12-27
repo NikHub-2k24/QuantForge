@@ -38,7 +38,7 @@ impl Strategy for Callback {
         orders: &[Order],
     ) -> Result<(Vec<u64>, Vec<OrderRequest>), String> {
         let state = json!({"seq":v.seq,"time_ns":v.sim_time_ns,"symbol":v.symbol,
-            "exchange_ns":v.event.exchange_ts_ns,"synthetic":v.is_synthetic(),
+            "receipt_ns":v.event.local_receipt_ts_ns,"exchange_ns":v.event.exchange_ts_ns,"synthetic":v.is_synthetic(),
             "event":v.event.payload,"bids":v.orderbook.top_bids(v.orderbook.depth()),
             "asks":v.orderbook.top_asks(v.orderbook.depth()),"open_orders":orders,
             "cash":p.cash_usd(),"position":p.position_qty(),"equity":p.current_equity(),

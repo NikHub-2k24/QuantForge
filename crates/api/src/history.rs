@@ -161,7 +161,13 @@ fn enabled() -> bool {
 }
 
 pub async fn status() -> Json<Value> {
-    Json(json!({"enabled":enabled()}))
+    let ready = enabled()
+        && tokio::task::spawn_blocking(|| {
+            worker("scripts/lab_runner.py", &["--probe"], Value::Null).is_ok()
+        })
+        .await
+        .unwrap_or(false);
+    Json(json!({"enabled":ready}))
 }
 
 pub async fn cancel(Json(token): Json<String>) -> Result<Json<Value>, Failure> {
@@ -205,6 +211,7 @@ pub async fn lab(
         || !token.bytes().all(|c| c.is_ascii_hexdigit())
         || p.to_string().len() > 65536
         || !p["config"].is_object()
+        || (p["mode"] == "book" && (p["from"].as_i64().is_none() || p["to"].as_i64().is_none()))
         || !matches!(p["mode"].as_str(), Some("book" | "candle"))
     {
         return Err((StatusCode::BAD_REQUEST, "Invalid run configuration".into()));

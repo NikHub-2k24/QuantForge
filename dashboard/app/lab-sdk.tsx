@@ -108,7 +108,8 @@ def on_candle(ctx, bar):
           on_trade(ctx, trade) gets the native trade payload. ctx.bids and
           ctx.asks contain (price, quantity) Decimal pairs. Check for missing
           levels. ctx.order("buy", qty) uses IOC market execution. Add a limit
-          price for GTC. Use ctx.cancel(id) on ctx.open_orders. Latency,
+          price for GTC. Use ctx.cancel(id) on ctx.open_orders. Book callbacks
+          also include ctx.seq, ctx.receipt_ns and ctx.exchange_ns. Latency,
           rejections, queue estimates and partial fills apply. No candle
           studies.
         </p>
