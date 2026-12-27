@@ -1,3 +1,4 @@
+import { historyRequest } from "./worker";
 import { useEffect, useState } from "react";
 import { usePref } from "./shell";
 import { Save } from "./experiments";
@@ -74,7 +75,7 @@ export function Research({
     const c = new AbortController();
     async function refresh() {
       try {
-        const r = await fetch("/api/history", {
+        const r = await historyRequest({
           signal: c.signal,
           cache: "no-store",
         });
@@ -213,7 +214,7 @@ function Study({
     play(false);
     const timer = setTimeout(async () => {
       try {
-        const r = await fetch("/api/history", {
+        const r = await historyRequest({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...p, id: d.id }),

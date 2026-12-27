@@ -392,6 +392,7 @@ async fn main() -> Result<(), Error> {
     let app = Router::new()
         .route("/api/history", get(history::list).post(history::candles))
         .route("/api/session", post(history::save))
+        .route("/api/import", post(history::import))
         .route("/api/health", get(|| async { Json(ApiStatus::default()) }))
         .route(
             "/api/datasets",

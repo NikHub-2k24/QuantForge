@@ -90,11 +90,13 @@ export function Plot({
   );
 }
 export function Ladder({
+  size,
   book,
   asset,
 }: {
   book?: Frame | null;
   asset: string;
+  size?: (s: string) => void;
 }) {
   if (!book?.asks.length || !book.bids.length)
     return <p>Waiting for verified depth…</p>;
@@ -107,7 +109,17 @@ export function Ladder({
         style={{ backgroundSize: (100 * +l.qty) / peak + "% 100%" }}
       >
         <span>{fmt(l.price)}</span>
-        {fmt(l.qty, 6)}
+        {size ? (
+          <button
+            className="level"
+            title="Use displayed quantity"
+            onClick={() => size(l.qty)}
+          >
+            {fmt(l.qty, 8)}
+          </button>
+        ) : (
+          fmt(l.qty, 6)
+        )}
       </div>
     ));
   return (

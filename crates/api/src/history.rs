@@ -104,3 +104,50 @@ pub fn sessions() -> Vec<Value> {
     result.sort_by_key(|v| std::cmp::Reverse(v["first"].as_i64()));
     result
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Import {
+    provider: String,
+    asset: String,
+    period: String,
+}
+
+pub async fn import(
+    State(s): State<Arc<Research>>,
+    Json(p): Json<Import>,
+) -> Result<Body, Failure> {
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let valid = match p.provider.as_str() {
+        "kraken" => matches!(p.period.as_str(), "4h" | "1d"),
+        "binance" => {
+            p.period.len() == 7
+                && p.period.as_bytes()[4] == b'-'
+                && p.period
+                    .chars()
+                    .enumerate()
+                    .all(|(i, c)| i == 4 || c.is_ascii_digit())
+                && matches!(p.period[5..].parse::<u8>(), Ok(1..=12))
+        }
+        _ => false,
+    };
+    if !matches!(p.asset.as_str(), "BTC" | "ETH" | "SOL")
+        || !valid
+        || std::env::var("QF_LIVE").as_deref() == Ok("0")
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid or disabled history import".into(),
+        ));
+    }
+    request(s, move || {
+        let _lock = WRITER.try_lock().map_err(|_| "Import already active")?;
+        worker(
+            "scripts/history.py",
+            &[&p.provider, &p.asset, &p.period],
+            Value::Null,
+        )?;
+        Ok(json!({"imported":true}).to_string().into_bytes())
+    })
+    .await
+}

@@ -1,64 +1,31 @@
 import { useEffect, useState } from "react";
 import { fmt, type Frame } from "./charts";
-const scale = BigInt(100000000),
-  zero = BigInt(0);
-function units(s: string) {
-  if (!/^\d{1,12}(\.\d{1,8})?$/.test(s)) return zero;
-  const [a, b = ""] = s.split(".");
-  return BigInt(a) * scale + BigInt(b.padEnd(8, "0"));
-}
-const start = {
-  cash: units("10000"),
-  qty: zero,
-  fees: zero,
-  message: "No orders yet",
-};
-function display(n: bigint, d = 2) {
-  return fmt(Number(n) / Number(scale), d);
-}
-type Order = { buy: boolean; qty: bigint; time: number };
-function fill(wallet: typeof start, order: Order, book: Frame) {
-  let left = order.qty,
-    raw = zero;
-  for (const level of order.buy ? book.asks : book.bids) {
-    const price = units(level.price),
-      size = units(level.qty);
-    if (price <= zero || size <= zero) break;
-    const take = size < left ? size : left;
-    raw += price * take;
-    left -= take;
-    if (!left) break;
-  }
-  const amount = (raw + (order.buy ? scale - BigInt(1) : zero)) / scale;
-  const fee = (amount * BigInt(26) + BigInt(9999)) / BigInt(10000);
-  const cash = wallet.cash + (order.buy ? -amount : amount) - fee,
-    qty = wallet.qty + (order.buy ? order.qty : -order.qty);
-  if (left || !amount || cash < zero || qty < zero)
-    return {
-      ...wallet,
-      message: "Rejected · insufficient depth, cash or inventory",
-    };
-  return {
-    cash,
-    qty,
-    fees: wallet.fees + fee,
-    message:
-      (order.buy ? "Bought " : "Sold ") +
-      display(order.qty, 8) +
-      " at " +
-      display(raw / order.qty) +
-      " USD · " +
-      new Date(book.time).toISOString(),
-  };
-}
-export function Paper({ book, pair }: { book?: Frame; pair: string }) {
+import { start, units, display, fill, scale, type Order } from "./wallet";
+export function Paper({
+  book,
+  pair,
+  amount,
+  input,
+}: {
+  amount: string;
+  input: (s: string) => void;
+  book?: Frame;
+  pair: string;
+}) {
   const [wallet, set] = useState(start),
     [order, submit] = useState<Order>(),
-    [amount, input] = useState("0.001");
+    [fills, filter] = useState(false);
   useEffect(() => {
     if (!order) return;
     if (!book || book.time - order.time > 10000) {
-      set((w) => ({ ...w, message: "Cancelled · feed interrupted" }));
+      set((w) => ({
+        ...w,
+        history: [{ ...order, status: "Cancelled" }, ...w.history].slice(
+          0,
+          200,
+        ),
+        message: "Cancelled · feed interrupted",
+      }));
       submit(undefined);
     } else if (book.time > order.time) {
       set((w) => fill(w, order, book));
@@ -85,12 +52,32 @@ export function Paper({ book, pair }: { book?: Frame; pair: string }) {
             : "Mark unavailable"}
         </strong>
       </div>
-      <div className="title">
-        <input
-          aria-label="Paper quantity"
-          value={amount}
-          onChange={(e) => input(e.target.value)}
-        />
+      <div className="row">
+        <span>Realized ${display(wallet.realized)}</span>
+        <span>
+          Unrealized{" "}
+          {bid ? "$" + display(equity - wallet.cash - wallet.cost) : "—"}
+        </span>
+        <span>Cost basis ${display(wallet.cost)}</span>
+        <button
+          disabled={!!order}
+          onClick={() => {
+            if (confirm("Reset virtual cash, position and history?"))
+              set(start);
+          }}
+        >
+          Reset portfolio
+        </button>
+      </div>
+      <div className="inline">
+        <label>
+          Market · fill or kill · {pair.split("/")[0]} quantity
+          <input
+            aria-label="Paper quantity"
+            value={amount}
+            onChange={(e) => input(e.target.value)}
+          />
+        </label>
         {[true, false].map((buy) => (
           <button
             key={String(buy)}
@@ -104,14 +91,67 @@ export function Paper({ book, pair }: { book?: Frame; pair: string }) {
         ))}
         {order ? "Waiting for next book…" : wallet.message}
       </div>
+      <div className="tabs">
+        <button aria-pressed={!fills} onClick={() => filter(false)}>
+          Order history
+        </button>
+        <button aria-pressed={fills} onClick={() => filter(true)}>
+          Execution history
+        </button>
+      </div>
+      {wallet.history.length > 0 && (
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Order UTC",
+                  "Side",
+                  "Quantity",
+                  "State",
+                  "Fill UTC",
+                  "Avg price",
+                  "Fee",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {wallet.history
+                .filter((x) => !fills || x.at)
+                .map((x, i) => (
+                  <tr key={i}>
+                    <td>{new Date(x.time).toISOString()}</td>
+                    <td className={x.buy ? "buy" : "sell"}>
+                      {x.buy ? "Buy" : "Sell"}
+                    </td>
+                    <td>{display(x.qty, 8)}</td>
+                    <td>{x.status}</td>
+                    <td>{x.at ? new Date(x.at).toISOString() : "—"}</td>
+                    <td>{x.price ? display(x.price) : "—"}</td>
+                    <td>{x.fee ? display(x.fee, 6) : "—"}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <small>
-        Next observed Kraken depth · Fill or kill · 26 bp fee · Bid mark ·
-        $10,000 virtual cash resets on leaving this market
+        Latest 200 orders · Click a depth quantity to prefill size. Next
+        observed Kraken depth · Fill or kill · 26 bp fee · Bid mark · $10,000
+        virtual cash resets on leaving this market
       </small>
     </section>
   );
 }
-export function SaveSession({ pair }: { pair: string }) {
+export function SaveSession({
+  pair,
+  done,
+}: {
+  pair: string;
+  done?: () => void;
+}) {
   const [message, set] = useState(""),
     [busy, working] = useState(false);
   async function record() {
@@ -125,10 +165,11 @@ export function SaveSession({ pair }: { pair: string }) {
       });
       if (!r.ok) throw Error();
       const { digest } = await r.json();
+      done?.();
       set(
         "Saved " +
           digest.slice(0, 8) +
-          " · Open Historical Recorded Data and select this session",
+          " · Open Historical Replay and select this session",
       );
     } catch {
       set("Unable to save. Check the recorder and Kraken connection.");

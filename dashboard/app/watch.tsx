@@ -1,3 +1,4 @@
+import { historyRequest } from "./worker";
 import { useState, useEffect } from "react";
 import { Star, Search, Database, ChartNoAxesCombined } from "lucide-react";
 import { fmt } from "./charts";
@@ -55,7 +56,7 @@ export function Watch({
       for (const x of list) {
         if (c.signal.aborted) return;
         try {
-          const r = await fetch("/api/history", {
+          const r = await historyRequest({
             method: "POST",
             signal: c.signal,
             headers: { "Content-Type": "application/json" },

@@ -1,4 +1,5 @@
 "use client";
+import { Storage } from "./data";
 import { useState, useEffect, memo } from "react";
 import { Frame, Plot, Ladder, clock, fmt, bars } from "./charts";
 import { Research } from "./research";
@@ -185,7 +186,9 @@ export default function Page() {
           </button>
         </div>
       )}
-      {page === 5 ? (
+      {page === 6 ? (
+        <Storage />
+      ) : page === 5 ? (
         <Compare />
       ) : mode === 3 ? (
         <Research page={page} go={go} />
@@ -487,6 +490,7 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
 }
 
 function Live({ pair, paper }: { pair: string; paper: boolean }) {
+  const [amount, input] = useState("0.001");
   const [feed, update] = useState<Feed>({ status: "Connecting", trades: [] });
   useEffect(() => {
     const source = new EventSource(
@@ -521,6 +525,8 @@ function Live({ pair, paper }: { pair: string; paper: boolean }) {
       </div>
       {paper ? (
         <Paper
+          amount={amount}
+          input={input}
           pair={pair}
           book={feed.status === "Connected" ? feed.book : undefined}
         />
@@ -528,6 +534,7 @@ function Live({ pair, paper }: { pair: string; paper: boolean }) {
         <SaveSession pair={pair} />
       )}
       <Market
+        size={paper ? input : undefined}
         live
         pair={pair}
         trades={feed.trades}
@@ -536,12 +543,13 @@ function Live({ pair, paper }: { pair: string; paper: boolean }) {
       />
       <small>
         Public Spot v2 · latest 500 trades since synchronization. Select
-        Historical Recorded Data for reproducible simulations.
+        Historical Replay for reproducible simulations.
       </small>
     </>
   );
 }
 function Market({
+  size,
   pair,
   trades,
   book,
@@ -551,6 +559,7 @@ function Market({
   marks,
 }: {
   marks?: Mark[];
+  size?: (s: string) => void;
   pair: string;
   trades: Trade[];
   book?: Frame | null;
@@ -594,7 +603,7 @@ function Market({
         <h2>
           Order book <small>{pair}</small>
         </h2>
-        <Ladder book={book} asset={pair.split("/")[0]} />
+        <Ladder size={size} book={book} asset={pair.split("/")[0]} />
         {book && (
           <small>
             Visible bids / asks ·{" "}
@@ -716,13 +725,11 @@ const Results = memo(function Results({
   useEffect(() => {
     if (r)
       onMarks(
-        r.report.fills
-          .slice(-300)
-          .map((f) => ({
-            buy: f.side === "buy",
-            price: +f.price,
-            t: Math.floor(f.timestamp_ns / 1000000),
-          })),
+        r.report.fills.slice(-300).map((f) => ({
+          buy: f.side === "buy",
+          price: +f.price,
+          t: Math.floor(f.timestamp_ns / 1000000),
+        })),
       );
   }, [r, onMarks]);
   return (

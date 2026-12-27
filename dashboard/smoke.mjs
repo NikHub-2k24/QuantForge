@@ -155,3 +155,24 @@ assert.ok(Number.isNaN(lines[0].values[1]));
 assert.equal(lines[0].values[2], 2);
 assert.equal(lines.find((l) => l.label.startsWith("RSI")).values[14], 100);
 assert.equal(lines.find((l) => l.label.startsWith("VWAP")).values[59], 30.5);
+const { start, units, fill } = await import("./app/wallet.ts");
+const depth = {
+  time: 2,
+  bids: [{ price: "110", qty: "2" }],
+  asks: [
+    { price: "99", qty: "1" },
+    { price: "101", qty: "1" },
+  ],
+};
+const order = { buy: true, qty: units("2"), time: 1 };
+const bought = fill(start, order, depth);
+assert.equal(bought.cost, units("200.52"));
+assert.equal(
+  fill(start, { ...order, qty: units("3") }, depth).cash,
+  start.cash,
+);
+const partial = fill(bought, { ...order, buy: false, qty: units("1") }, depth);
+assert.equal(partial.realized, units("9.454"));
+const sold = fill(partial, { ...order, buy: false, qty: units("1") }, depth);
+assert.equal(sold.cost, BigInt(0));
+assert.equal(sold.realized, sold.cash - start.cash);
