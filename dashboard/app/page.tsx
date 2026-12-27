@@ -75,7 +75,7 @@ type Dataset = {
   synthetic: boolean;
   source: string;
 };
-type Trade = { time: number; trade: string };
+type Trade = { time: number; trade: string; qty?: string; side?: string };
 type Timeline = {
   start: number;
   times: number[];
@@ -96,16 +96,20 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   if (!res.ok) throw Error((await res.text()).slice(0, 150));
   return res.json();
 }
+import { TerminalChart } from "./terminal-chart";
 import { Shell, usePref } from "./shell";
 export default function Page() {
-  const [page, go] = useState(0),
+  const [explore, source] = useState(false),
+    [page, go] = useState(0),
     [sim, choose] = usePref("simulation", 3),
     [fixture, test] = useState(false),
     [pair, pick] = useState("BTC/USD"),
     [id, setId] = useState("");
   const mode =
     page === 1
-      ? 1
+      ? explore
+        ? 3
+        : 1
       : page === 4
         ? 4
         : page === 2
@@ -141,6 +145,16 @@ export default function Page() {
   const selected = options.find((d) => d.digest === id) ?? options[0];
   return (
     <Shell page={page} go={go}>
+      {page === 1 && (
+        <div className="tabs">
+          <button aria-pressed={!explore} onClick={() => source(false)}>
+            Live Kraken
+          </button>
+          <button aria-pressed={explore} onClick={() => source(true)}>
+            Historical markets
+          </button>
+        </div>
+      )}
       {page === 3 && (
         <div className="tabs">
           {["Candles", "Order book"].map((label, i) => (
@@ -171,7 +185,7 @@ export default function Page() {
         </div>
       )}
       {mode === 3 ? (
-        <Research />
+        <Research page={page} go={go} />
       ) : !catalog ? (
         <p>{error || "Checking dataset availability…"}</p>
       ) : (
@@ -413,6 +427,43 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
             {pos + 1} / {last + 1}
           </span>
         </div>
+        <div className="inline">
+          <button
+            disabled={!pos}
+            onClick={() => {
+              play(false);
+              seek(pos - 1);
+            }}
+          >
+            ← Step
+          </button>
+          <button
+            disabled={pos === last}
+            onClick={() => {
+              play(false);
+              seek(pos + 1);
+            }}
+          >
+            Step →
+          </button>
+          <input
+            type="datetime-local"
+            aria-label="Jump to UTC"
+            step=".001"
+            min={utc(data.times[0])}
+            max={utc(data.times[last])}
+            onChange={(e) => {
+              const t = Date.parse(e.target.value + "Z");
+              if (t >= data.times[0] && t <= data.times[last]) {
+                play(false);
+                seek(data.times.findLastIndex((v) => v <= t));
+              }
+            }}
+          />
+          <small>
+            {duration(data.times[last] - data.times[pos])} remaining
+          </small>
+        </div>
         {depthError && <p>Depth unavailable. Reload the recording.</p>}
       </Market>
       <Results
@@ -520,7 +571,7 @@ function Market({
           </small>
         )}
         <strong>{candles.length ? "$" + fmt(candles.at(-1)?.c) : "—"}</strong>
-        <Plot data={candles} />
+        <TerminalChart data={candles} />
         <div className="row">
           {candles.length ? clock(candles[0].t) : "No prints yet"}
           <span>{time ? stamp(time) : "Awaiting market data"}</span>
@@ -532,6 +583,32 @@ function Market({
           Order book <small>{pair}</small>
         </h2>
         <Ladder book={book} asset={pair.split("/")[0]} />
+        {book && (
+          <small>
+            Visible bids / asks ·{" "}
+            {fmt(
+              book.bids.reduce((v, l) => v + Number(l.qty), 0),
+              4,
+            )}{" "}
+            /{" "}
+            {fmt(
+              book.asks.reduce((v, l) => v + Number(l.qty), 0),
+              4,
+            )}{" "}
+            {pair.split("/")[0]}
+          </small>
+        )}
+        <h2 style={{ marginTop: 18 }}>Recent trades</h2>
+        {trades
+          .slice(-5)
+          .reverse()
+          .map((t, i) => (
+            <div className="row" key={i}>
+              <small>{clock(t.time)}</small>
+              <span className={t.side}>{fmt(t.trade)}</span>
+              {fmt(t.qty, 5)}
+            </div>
+          ))}
       </section>
     </div>
   );

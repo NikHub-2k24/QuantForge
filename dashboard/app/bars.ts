@@ -2,11 +2,22 @@ export type Level = { price: string; qty: string };
 export type Frame = {
   time: number;
   trade: string | null;
+  qty?: string;
   bids: Level[];
   asks: Level[];
 };
-export type Candle = { o: number; c: number; h: number; l: number; t: number };
-export function bars(frames: Pick<Frame, "time" | "trade">[], seconds: number) {
+export type Candle = {
+  v?: number;
+  o: number;
+  c: number;
+  h: number;
+  l: number;
+  t: number;
+};
+export function bars(
+  frames: Pick<Frame, "time" | "trade" | "qty">[],
+  seconds: number,
+) {
   const bins: Candle[] = [];
   // Sort only trades received so far. Stable ties keep receipt order.
   const trades = frames
@@ -22,6 +33,10 @@ export function bars(frames: Pick<Frame, "time" | "trade">[], seconds: number) {
       b.h = Math.max(b.h, p);
       b.l = Math.min(b.l, p);
     }
+    if (f.qty !== undefined) {
+      const bin = bins[bins.length - 1];
+      bin.v = (bin.v ?? 0) + Number(f.qty);
+    }
   }
   if (bins.length <= 600) return bins;
   const stride = Math.ceil(bins.length / 600);
@@ -33,6 +48,7 @@ export function bars(frames: Pick<Frame, "time" | "trade">[], seconds: number) {
       current.h = Math.max(current.h, b.h);
       current.l = Math.min(current.l, b.l);
       current.c = b.c;
+      if (b.v !== undefined) current.v = (current.v ?? 0) + b.v;
     }
   });
   return result;

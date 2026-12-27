@@ -130,3 +130,28 @@ if (process.env.QF_HISTORY_TEST === "1") {
   }
   console.log("Verified candle datasets", data.datasets.length);
 }
+const { studies, defaults } = await import("./app/indicators.ts");
+const inputs = Array.from({ length: 60 }, (_, i) => ({
+  t: i * 1000,
+  o: i + 1,
+  c: i + 1,
+  h: i + 1,
+  l: i + 1,
+  v: 1,
+}));
+const config = {
+  ...defaults,
+  SMA: 3,
+  EMA: 3,
+  RSI: 14,
+  MACD: 9,
+  Bands: 20,
+  VWAP: 1,
+};
+const lines = studies(inputs, config);
+for (const [i, line] of studies(inputs.slice(0, 40), config).entries())
+  assert.deepEqual(lines[i].values.slice(0, 40), line.values);
+assert.ok(Number.isNaN(lines[0].values[1]));
+assert.equal(lines[0].values[2], 2);
+assert.equal(lines.find((l) => l.label.startsWith("RSI")).values[14], 100);
+assert.equal(lines.find((l) => l.label.startsWith("VWAP")).values[59], 30.5);

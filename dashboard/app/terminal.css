@@ -295,3 +295,185 @@ em.real {
     gap: 7px;
   }
 }
+.overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 302px;
+  gap: var(--gap);
+}
+.symbol h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+}
+.symbol > strong {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.coin {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ec901f;
+  font: bold 21px Arial;
+  color: white;
+}
+.coin.ETH {
+  background: #637bdc;
+}
+.coin.SOL {
+  background: #246a64;
+}
+.tools {
+  border-block: 1px solid var(--line);
+  padding: 7px 0;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.tools button,
+.indicators button {
+  font-size: 12px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: #b4bdd0;
+}
+.tools button.inline {
+  margin-left: auto;
+  gap: 5px;
+}
+.tools button[aria-pressed="true"],
+.indicators button[aria-pressed="true"] {
+  background: #30294a;
+  color: #c7bcff;
+}
+.indicators {
+  margin: 8px 0;
+}
+.indicators input {
+  padding: 4px;
+  width: 55px;
+}
+.canvas {
+  height: clamp(320px, 41vh, 580px);
+  resize: vertical;
+  min-height: 220px;
+  overflow: hidden;
+  position: relative;
+}
+.canvas svg {
+  height: auto;
+}
+.terminal:fullscreen {
+  background: var(--panel);
+  padding: 16px;
+  overflow: auto;
+}
+.terminal:fullscreen .canvas {
+  height: 78vh;
+}
+.ticker {
+  display: flex;
+  gap: 5px 14px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 3px 0;
+}
+.ticker strong {
+  font-weight: 500;
+}
+.stats {
+  padding: 12px 0 16px;
+  font-size: 12px;
+}
+.stats strong {
+  color: #edf0f7;
+}
+.credit {
+  display: block;
+  color: #929cb0;
+  font-size: 10px;
+  margin-top: 7px;
+  text-decoration: none;
+}
+.search {
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 10px;
+  gap: 0;
+  color: var(--muted);
+}
+.search input {
+  background: none;
+  border: none;
+  flex: 1;
+}
+.instrument {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 5px 0;
+}
+.instrument.chosen {
+  background: #1e1d30;
+}
+.instrument button {
+  border: none;
+  background: none;
+}
+.instrument button:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  font-weight: 600;
+  text-align: left;
+  gap: 6px;
+}
+.instrument button:last-child div:last-child {
+  text-align: right;
+}
+.instrument svg:not(.lucide) {
+  height: 30px;
+  max-width: 78px;
+}
+.instrument small {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+}
+.overview .row {
+  font-size: 12px;
+  padding: 7px 0;
+}
+@media (max-width: 1190px) {
+  .overview {
+    display: block;
+  }
+  .overview > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap);
+  }
+}
+@media (max-width: 680px) {
+  .overview > div {
+    display: block;
+  }
+  .canvas {
+    height: 300px;
+  }
+  .tools button.inline {
+    margin: 0;
+  }
+  .symbol > strong {
+    font-size: 17px;
+  }
+  .toolbar {
+    white-space: normal;
+  }
+}

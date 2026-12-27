@@ -238,7 +238,7 @@ async fn timeline(
     let (d, range) = s.select(&q)?;
     let times: Vec<_> = d.events[range.clone()].iter().map(receipt).collect();
     let trades:Vec<_>=d.events[range.clone()].iter().enumerate().filter_map(|(i,e)|match &e.payload{
-        P::Trade(t)=>Some(json!({"index":i,"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":t.price})),_=>None
+        P::Trade(t)=>Some(json!({"index":i,"time":e.exchange_ts_ns.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":t.price,"qty":t.qty,"side":t.side})),_=>None
     }).collect();
     Ok((
         JSON,

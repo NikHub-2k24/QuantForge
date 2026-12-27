@@ -76,7 +76,7 @@ async fn listen(symbol: String, shared: Shared) {
                 P::BookUpdate{bids,asks,checksum}=>book.apply_update(bids,asks,*checksum,ts)?,
                 P::Trade(t) if book.is_synchronized()=>{
                     if feed.trades.len()>=500 {feed.trades.pop_front();}
-                    feed.trades.push_back(json!({"time":ts.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":t.price}));
+                    feed.trades.push_back(json!({"time":ts.unwrap_or(e.local_receipt_ts_ns)/1_000_000,"trade":t.price,"qty":t.qty,"side":t.side}));
                     return Ok(());
                 }
                 P::BookInvalidated{..}|P::ConnectionStatus{..}=>{

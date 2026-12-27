@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { usePref } from "./shell";
-import { Plot, fmt } from "./charts";
+import { TerminalChart } from "./terminal-chart";
+import { Watch, Coin } from "./watch";
+import { fmt } from "./charts";
 import type { Candle } from "./bars";
-type Data = {
+export type Data = {
   id: string;
   venue: string;
   pair: string;
@@ -22,7 +24,7 @@ type Metrics = {
   drawdown: number;
   equity: number;
 };
-type Run = {
+export type Run = {
   chart: (Candle & { equity: number })[];
   count: number;
   stride: number;
@@ -34,7 +36,13 @@ type Run = {
 const intervals = [1, 5, 15, 30, 60, 240, 1440];
 const frames = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
 const unique = (items: string[]) => Array.from(new Set(items));
-export function Research() {
+export function Research({
+  page,
+  go,
+}: {
+  page: number;
+  go: (n: number) => void;
+}) {
   const [items, set] = useState<Data[]>([]),
     [id, pick] = usePref("dataset", ""),
     [progress, status] = useState("Checking local archives…");
@@ -73,6 +81,7 @@ export function Research() {
   return (
     <>
       <div className="title">
+        <em className="real">Historical</em>
         <select
           aria-label="Exchange"
           value={d.venue}
@@ -114,10 +123,18 @@ export function Research() {
               </option>
             ))}
         </select>
-        <em className="real">{d.source}</em>
-        <small>Ingestion · {progress}</small>
+        <small>{d.source} · UTC</small>
+        {page === 0 && (
+          <button
+            style={{ marginLeft: "auto" }}
+            className="primary"
+            onClick={() => go(3)}
+          >
+            Configure backtest →
+          </button>
+        )}
       </div>
-      <Study key={d.id + d.count} d={d} />
+      <Study key={d.id + d.count} d={d} page={page} items={items} pick={pick} />
     </>
   );
 }
@@ -128,7 +145,17 @@ const labels = {
   fee: "Fee · bp",
   slip: "Slip · bp",
 };
-function Study({ d }: { d: Data }) {
+function Study({
+  d,
+  page,
+  items,
+  pick,
+}: {
+  d: Data;
+  page: number;
+  items: Data[];
+  pick: (id: string) => void;
+}) {
   const [p, set] = usePref("study." + d.id, {
     start: d.start,
     end: d.end,
@@ -137,7 +164,7 @@ function Study({ d }: { d: Data }) {
     slip: 2,
     fast: 10,
     slow: 30,
-    frame: d.frame === "1m" ? "1h" : d.frame,
+    frame: d.frame === "1m" ? "4h" : d.frame,
   });
   const [result, show] = useState<Run>(),
     [error, fail] = useState(""),
@@ -183,105 +210,140 @@ function Study({ d }: { d: Data }) {
     return () => clearTimeout(timer);
   }, [playing, pos, result]);
   const chart = result?.chart.slice(0, pos) ?? [];
+  const last = chart.at(-1),
+    change = last ? 100 * (last.c / chart[0].o - 1) : 0;
+  const available = frames.filter(
+    (_, i) => intervals[i] % intervals[frames.indexOf(d.frame)] === 0,
+  );
   return (
     <>
-      <section>
-        <h2>
-          {d.pair} · Candle backtest{" "}
-          <small>
-            {fmt(d.count, 0)} bars · {fmt(d.size / 1048576)} MiB · {d.missing}{" "}
-            missing intervals · Latest open{" "}
-            {new Date(d.last * 1000).toISOString().slice(0, 16)} UTC
-          </small>
-        </h2>
-        <form onSubmit={(e) => e.preventDefault()}>
-          {(["start", "end"] as const).map((k) => (
-            <label key={k}>
-              {k === "start" ? "Start UTC" : "End UTC"}
-              <input
-                type="date"
-                min={d.start}
-                max={d.end}
-                value={p[k]}
-                onChange={(e) => set({ ...p, [k]: e.target.value })}
-              />
-            </label>
-          ))}
-          <label>
-            Timeframe
-            <select
-              value={p.frame}
-              onChange={(e) => set({ ...p, frame: e.target.value })}
-            >
-              {frames
-                .filter(
-                  (_, i) =>
-                    intervals[i] % intervals[frames.indexOf(d.frame)] === 0,
-                )
-                .map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-            </select>
-          </label>
-          {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
-            <label key={k}>
-              {labels[k]}
-              <input
-                type="number"
-                value={p[k]}
-                onChange={(e) => set({ ...p, [k]: Number(e.target.value) })}
-              />
-            </label>
-          ))}
-        </form>
-        {result ? (
-          <>
-            <Plot data={chart} quote={quote} />
-            <div className="row">
-              <small>{p.start} UTC</small>
-              <small>
-                {chart.length
-                  ? new Date(chart[chart.length - 1].t)
-                      .toISOString()
-                      .slice(0, 16)
-                      .replace("T", " ")
-                  : ""}{" "}
-                UTC · Last displayed group open
-              </small>
-            </div>
-            <div className="toolbar">
-              <button
-                onClick={() => {
-                  if (pos === result.chart.length) seek(1);
-                  play(!playing);
-                }}
+      {page === 3 && (
+        <section>
+          <h2>Simulation parameters</h2>{" "}
+          <form onSubmit={(e) => e.preventDefault()}>
+            {(["start", "end"] as const).map((k) => (
+              <label key={k}>
+                {k === "start" ? "Start UTC" : "End UTC"}
+                <input
+                  type="date"
+                  min={d.start}
+                  max={d.end}
+                  value={p[k]}
+                  onChange={(e) => set({ ...p, [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <label>
+              Timeframe
+              <select
+                value={p.frame}
+                onChange={(e) => set({ ...p, frame: e.target.value })}
               >
-                {playing ? "Pause" : "Replay chart"}
-              </button>
-              <input
-                aria-label="Chart replay"
-                type="range"
-                min={1}
-                max={result.chart.length}
-                value={pos}
-                onChange={(e) => {
-                  play(false);
-                  seek(+e.target.value);
-                }}
-              />
-              <small>
-                {fmt(result.count, 0)} bars · {result.stride} per displayed
-                candle · Last close {fmt(chart.at(-1)?.c)} {quote}
-              </small>
+                {frames
+                  .filter(
+                    (_, i) =>
+                      intervals[i] % intervals[frames.indexOf(d.frame)] === 0,
+                  )
+                  .map((f) => (
+                    <option key={f}>{f}</option>
+                  ))}
+              </select>
+            </label>
+            {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
+              <label key={k}>
+                {labels[k]}
+                <input
+                  type="number"
+                  value={p[k]}
+                  onChange={(e) => set({ ...p, [k]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+          </form>
+        </section>
+      )}
+      <div className="overview">
+        <section className="chartpanel">
+          <div className="inline symbol">
+            <Coin pair={d.pair} />
+            <h2>{d.pair}</h2>
+            <strong>{fmt(last?.c)}</strong>
+            {last && (
+              <span className={change >= 0 ? "buy" : "sell"}>
+                {change > 0 ? "+" : ""}
+                {fmt(change)}%
+              </span>
+            )}
+            <small>Since {p.start}</small>
+          </div>
+          {last && (
+            <div className="ticker stats">
+              <span>
+                High <strong>{fmt(Math.max(...chart.map((x) => x.h)))}</strong>
+              </span>
+              <span>
+                Low <strong>{fmt(Math.min(...chart.map((x) => x.l)))}</strong>
+              </span>
+              <span>
+                Volume{" "}
+                <strong>
+                  {fmt(
+                    chart.reduce((a, b) => a + (b.v ?? 0), 0),
+                    1,
+                  )}{" "}
+                  {d.pair.split("/")[0]}
+                </strong>
+              </span>
             </div>
-          </>
-        ) : (
-          <p>{error || "Reading verified partitions…"}</p>
-        )}
-      </section>
+          )}
+          {result ? (
+            <>
+              <TerminalChart data={chart}>
+                {available.map((f) => (
+                  <button
+                    key={f}
+                    aria-pressed={p.frame === f}
+                    onClick={() => set({ ...p, frame: f })}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </TerminalChart>
+              <div className="toolbar">
+                <button
+                  onClick={() => {
+                    if (pos === result.chart.length) seek(1);
+                    play(!playing);
+                  }}
+                >
+                  {playing ? "Pause" : "Replay chart"}
+                </button>
+                <input
+                  aria-label="Chart replay"
+                  type="range"
+                  min={1}
+                  max={result.chart.length}
+                  value={pos}
+                  onChange={(e) => {
+                    play(false);
+                    seek(+e.target.value);
+                  }}
+                />
+                <small>
+                  {fmt(result.count, 0)} bars · {result.stride} per displayed
+                  candle · Last close {fmt(chart.at(-1)?.c)} {quote}
+                </small>
+              </div>
+            </>
+          ) : (
+            <p>{error || "Reading verified partitions…"}</p>
+          )}
+        </section>
+        <Watch d={d} items={items} pick={pick} result={result} />
+      </div>
       <section>
         <h2>
-          Full period · {quote}
+          Strategy performance · Full period · {quote}
           <small>
             {result &&
               [

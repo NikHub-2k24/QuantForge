@@ -1,4 +1,4 @@
-import "@fontsource-variable/inter/latin.css";
+import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./terminal.css";
 export const metadata = { title: "QuantForge · Research" };
