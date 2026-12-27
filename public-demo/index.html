@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuantForge • Market replay & strategy research</title>
+<link rel="stylesheet" href="style.css"><script defer src="demo.js"></script></head>
+<body><header><div class="wrap row"><a class="brand" href="#"> <svg viewBox="0 0 36 36" width="33" fill="none" stroke="currentColor" stroke-width="4"><circle cx="17" cy="17" r="13"/><path d="M10 20l6-7 16 18"/></svg>QuantForge</a>
+<nav><a href="#market">Replay</a><a href="#research">Backtest</a><a href="#compare">Compare</a></nav><span class="status">● &nbsp; Browser only</span></div></header>
+<main class="wrap">
+<section id="market">
+<div class="intro"><small>QUANTFORGE &nbsp; / &nbsp; INTERACTIVE DEMO</small>
+<h1>Replay the market.<br><em>Test your edge.</em></h1>
+<p>Explore each candle, change trading costs and see exactly where a strategy gains or loses money.</p>
+<a class="button" href="#research">Configure backtest &nbsp; ↘</a>
+<p class="note">No sign-in. No exchange connection.<br>All trades are simulated in this tab.</p></div>
+<article class="panel market"><div class="row"><strong>BTC / USD</strong><span class="tag">Synthetic replay</span>
+<select id="period" aria-label="Candle duration"><option value="1">1s</option><option value="2">2s</option><option value="5">5s</option></select></div>
+<div class="price" id="quote"></div>
+<div class="row checks"><label><input type="checkbox" id="sma" checked> SMA pair</label><label><input type="checkbox" id="ema"> EMA 9</label><label><input type="checkbox" id="vol" checked> Volume</label></div>
+<div id="ohlc"></div><canvas id="chart" aria-label="BTC price candles and strategy fills"></canvas>
+<div class="row controls"><button id="reset" aria-label="Restart replay">↺</button><button id="play">▶ Play</button><input type="range" min="1" id="cursor" aria-label="Replay position"><output id="count"></output><select id="speed" aria-label="Bars per second"><option value="1">1×</option><option selected value="4">4×</option><option value="10">10×</option></select></div>
+</article></section>
+<section id="research"><div class="row heading"><h2>Strategy backtest</h2><span class="muted">Through replay cursor · USD</span></div>
+<div class="grid"><form class="panel" id="settings">
+<label>Strategy<select id="strategy"><option value="trend">SMA crossover</option><option value="revert">Mean reversion</option><option value="hold">Buy &amp; hold</option></select></label>
+<div class="fields">
+<label>Capital ($)<input id="capital" type="number" required min="1" max="10000000" value="10000"></label>
+<label>Allocation (%)<input id="allocation" type="number" required min="1" max="100" value="90"></label>
+<label>Fast SMA<input id="fast" type="number" required min="1" max="99" value="5"></label>
+<label>Slow SMA<input id="slow" type="number" required min="2" max="100" value="15"></label>
+<label>Fee (bp)<input id="fee" type="number" required min="0" max="500" value="10"></label>
+<label>Slippage (bp)<input id="slip" type="number" required min="0" max="500" value="2"></label></div>
+<button class="button">Run backtest →</button><output id="notice" role="status"></output>
+</form>
+<article class="panel performance"><div class="row"><strong id="active"></strong><select id="metric" aria-label="Performance chart"><option value="curve">Equity · USD</option><option value="drawdown">Drawdown · %</option></select></div>
+<div id="stats"></div><canvas id="equity" aria-label="Strategy comparison chart"></canvas><div id="legend"></div></article></div></section>
+<section id="compare"><h2>Strategy comparison</h2><article class="panel scroll"><table><thead><tr><th>Strategy</th><th>End equity</th><th>Return</th><th>Max drawdown</th><th>Fees</th><th>Fills</th></tr></thead><tbody id="results"></tbody></table></article>
+<details class="panel"><summary>Execution ledger</summary><div class="scroll"><table><thead><tr><th>UTC</th><th>Side</th><th>BTC</th><th>Price ($)</th><th>Fee ($)</th><th>Cash ($)</th></tr></thead><tbody id="ledger"></tbody></table></div></details></section>
+<footer><strong>Source &amp; assumptions</strong>
+<p>QuantForge MIT-licensed synthetic BTC/USD fixture · 1 January 2026 UTC · 286 trade prints over approximately 100 seconds. This short test sequence illustrates mechanics and cannot establish profitability. No live exchange data.</p>
+<p>Long-only. Crossover holds while the fast SMA exceeds the slow SMA. Reversion holds while it is below. Buy &amp; hold enters after the first close. Orders fill at the next observed candle open with adverse slippage and fees per fill. Positions are marked at the last close without a forced sale. No depth, latency or partial fills. A basis point is 0.01%. All times refer to candle starts. ▲ Buy · ▼ Sell.</p>
+<a href="#">↑ Back to top</a></footer>
+</main></body></html>

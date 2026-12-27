@@ -1,0 +1,29 @@
+name: Static demo
+on:
+  push:
+    branches: [public-demo]
+    paths: ['public-demo/**', '.github/workflows/static-demo.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: public-demo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run build
+      - run: rustc reference.rs -o reference-bin && node verify.mjs
+      - run: python -m pip install playwright==1.55.0 && python browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuantForge-offline-preview
+          path: public-demo/dist/
+          retention-days: 7
