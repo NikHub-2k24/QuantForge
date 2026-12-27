@@ -126,16 +126,29 @@ class Account:
 
 
 def compare(
-    rows, total, capital, fee, slip, fast, slow, allocation=D(1), limit=D(0), step=3600
+    rows,
+    total,
+    capital,
+    fee,
+    slip,
+    fast,
+    slow,
+    allocation=D(1),
+    limit=D(0),
+    step=3600,
+    decide=None,
 ):
     cross, hold = Account(capital), Account(capital)
+    if decide:
+        cross.events = deque()
+    fraction = D(1)
     window = deque()
     short = long = D(0)
     chart = []
     stride = (total + 599) // 600
     count = 0
     for t, o, h, l, c, v in rows:
-        cross.mark(t, o, c, fee, slip, allocation, limit)
+        cross.mark(t, o, c, fee, slip, allocation * fraction, limit)
         hold.mark(t, o, c, fee, slip, D(1), D(0))
         hold.long = True
         # Close t can only change the next bar's target.
@@ -146,7 +159,22 @@ def compare(
         if len(window) == slow:
             long -= window.popleft()
         window.append(c)
-        if len(window) == slow:
+        if decide:
+            action = decide(
+                dict(
+                    time_ns=(t + step) * 10**9,
+                    cash=cross.cash,
+                    position=cross.qty,
+                    equity=cross.value,
+                    fees=cross.fees,
+                    bar=dict(open=o, high=h, low=l, close=c, volume=v),
+                )
+            )
+            if action is not None:
+                cross.long = bool(action)
+                if action:
+                    fraction = action
+        elif len(window) == slow:
             cross.long = short * slow > long * fast
         if count % stride == 0:
             chart.append(dict(t=t * 1000, o=float(o), h=float(h), l=float(l), v=0))
@@ -162,6 +190,8 @@ def compare(
             holdDD=float(hold.dd),
             end=t * 1000,
         )
+        if decide:
+            bar["position"] = str(cross.qty)
         count += 1
     if count != total:
         raise ValueError("Incomplete coverage")
@@ -174,7 +204,7 @@ def compare(
     )
 
 
-def run(p):
+def run(p, decide=None):
     started = time.perf_counter()
     d = next((d for d in catalog()["datasets"] if d["id"] == p["id"]), None)
     if not d:
@@ -209,6 +239,7 @@ def run(p):
             allocation / 100,
             limit,
             step,
+            decide,
         )
     result["seconds"] = time.perf_counter() - started
     if sys.platform.startswith("linux"):

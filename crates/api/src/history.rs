@@ -151,3 +151,101 @@ pub async fn import(
     })
     .await
 }
+
+// Only one disposable guest at a time, independent of the replay worker budget.
+static LAB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn enabled() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && std::env::var("QF_LAB").as_deref() == Ok("1")
+}
+
+pub async fn status() -> Json<Value> {
+    Json(json!({"enabled":enabled()}))
+}
+
+pub async fn cancel(Json(token): Json<String>) -> Result<Json<Value>, Failure> {
+    let active = LAB.lock().unwrap();
+    if active.as_ref() != Some(&token) {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Run has ended or is not active".into(),
+        ));
+    }
+    std::fs::write(Path::new("data/lab").join(token), b"cancel").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Unable to signal runner".into(),
+        )
+    })?;
+    Ok(Json(json!({"requested":true})))
+}
+
+struct Active(String);
+impl Drop for Active {
+    fn drop(&mut self) {
+        let mut active = LAB.lock().unwrap();
+        let _ = std::fs::remove_file(Path::new("data/lab").join(&self.0));
+        *active = None;
+    }
+}
+
+pub async fn lab(
+    State(s): State<Arc<Research>>,
+    Json(mut p): Json<Value>,
+) -> Result<Body, Failure> {
+    if !enabled() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Isolated execution is disabled".into(),
+        ));
+    }
+    let token = p["token"].as_str().unwrap_or_default().to_owned();
+    if token.len() != 32
+        || !token.bytes().all(|c| c.is_ascii_hexdigit())
+        || p.to_string().len() > 65536
+        || !p["config"].is_object()
+        || !matches!(p["mode"].as_str(), Some("book" | "candle"))
+    {
+        return Err((StatusCode::BAD_REQUEST, "Invalid run configuration".into()));
+    }
+    let state = s.clone();
+    request(s, move || {
+        std::fs::create_dir_all("data/lab")?;
+        {
+            let mut active = LAB.lock().unwrap();
+            if active.is_some() {
+                return Ok(json!({"error":"Another strategy is running."})
+                    .to_string()
+                    .into_bytes());
+            }
+            *active = Some(token.clone());
+        }
+        let _active = Active(token);
+        if p["mode"] == "book" {
+            let id = p["id"].as_str().ok_or("Missing recording")?.to_owned();
+            let q = Selection {
+                dataset: Some(id.clone()),
+                from: p["from"].as_i64(),
+                to: p["to"].as_i64(),
+            };
+            let Ok((d, r)) = state.select(&q) else {
+                return Ok(
+                    json!({"error":"No verified events in the requested range."})
+                        .to_string()
+                        .into_bytes(),
+                );
+            };
+            let path = state
+                .datasets
+                .iter()
+                .find(|e| e.info.digest == d.info.digest)
+                .map(|e| e.path.clone())
+                .unwrap_or_else(|| Path::new("data/sessions").join(&d.info.digest));
+            p["path"] = json!(path);
+            p["window"] = json!([r.start, r.end]);
+        }
+        worker("scripts/lab.py", &[], p)
+    })
+    .await
+}
