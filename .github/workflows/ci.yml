@@ -129,7 +129,7 @@ jobs:
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3000/api/health
           node smoke.mjs
           python -m pip install playwright==1.55.0
-          python - <<'PY'
+          python - <<'PY' > "$RUNNER_TEMP/screens.txt"
           import base64, shutil
           from playwright.sync_api import sync_playwright
           with sync_playwright() as pw:
@@ -145,3 +145,4 @@ jobs:
                       print("QFJPEG",name,data[i:i+3000])
               browser.close()
           PY
+          cat "$RUNNER_TEMP/screens.txt"
