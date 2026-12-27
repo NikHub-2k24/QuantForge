@@ -96,17 +96,25 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   if (!res.ok) throw Error((await res.text()).slice(0, 150));
   return res.json();
 }
-const modes = [
-  "Historical Recorded Data",
-  "Live Market Data",
-  "Synthetic Test Data",
-  "Candle backtest",
-  "Paper trading",
-] as const;
+import { Shell, usePref } from "./shell";
 export default function Page() {
-  const [mode, choose] = useState<number>(3),
+  const [page, go] = useState(0),
+    [sim, choose] = usePref("simulation", 3),
+    [fixture, test] = useState(false),
     [pair, pick] = useState("BTC/USD"),
     [id, setId] = useState("");
+  const mode =
+    page === 1
+      ? 1
+      : page === 4
+        ? 4
+        : page === 2
+          ? fixture
+            ? 2
+            : 0
+          : page === 3
+            ? sim
+            : 3;
   const [catalog, setCatalog] = useState<{
       datasets: Dataset[];
       pairs: string[];
@@ -125,34 +133,43 @@ export default function Page() {
           fail("Dataset catalog unavailable. Check the API and reload.");
       });
     return () => c.abort();
-  }, [mode]);
+  }, [page]);
   const options =
     catalog?.datasets.filter(
       (d) => d.symbol === pair && d.synthetic === (mode === 2),
     ) ?? [];
   const selected = options.find((d) => d.digest === id) ?? options[0];
   return (
-    <main>
-      <header>
-        <b>◩ QuantForge</b>
-        <span>Research workspace</span>
-        <small>Simulation only</small>
-      </header>
-      <nav>
-        {[3, 0, 1, 4, 2].map((i) => (
+    <Shell page={page} go={go}>
+      {page === 3 && (
+        <div className="tabs">
+          {["Candles", "Order book"].map((label, i) => (
+            <button
+              key={label}
+              aria-pressed={mode === (i ? 0 : 3)}
+              onClick={() => choose(i ? 0 : 3)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {page === 2 && (
+        <div className="tabs">
+          <button aria-pressed={!fixture} onClick={() => test(false)}>
+            Recorded Kraken
+          </button>
           <button
-            key={i}
-            aria-pressed={mode === i}
+            aria-pressed={fixture}
             onClick={() => {
-              choose(i);
-              setId("");
-              if (i === 2) pick("BTC/USD");
+              test(true);
+              pick("BTC/USD");
             }}
           >
-            {modes[i]}
+            Synthetic Test Data
           </button>
-        ))}
-      </nav>
+        </div>
+      )}
       {mode === 3 ? (
         <Research />
       ) : !catalog ? (
@@ -217,7 +234,7 @@ export default function Page() {
           )}
         </>
       )}
-    </main>
+    </Shell>
   );
 }
 

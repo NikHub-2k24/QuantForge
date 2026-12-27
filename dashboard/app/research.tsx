@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePref } from "./shell";
 import { Plot, fmt } from "./charts";
 import type { Candle } from "./bars";
 type Data = {
@@ -35,7 +36,7 @@ const frames = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
 const unique = (items: string[]) => Array.from(new Set(items));
 export function Research() {
   const [items, set] = useState<Data[]>([]),
-    [id, pick] = useState(""),
+    [id, pick] = usePref("dataset", ""),
     [progress, status] = useState("Checking local archives…");
   useEffect(() => {
     const c = new AbortController();
@@ -128,7 +129,7 @@ const labels = {
   slip: "Slip · bp",
 };
 function Study({ d }: { d: Data }) {
-  const [p, set] = useState({
+  const [p, set] = usePref("study." + d.id, {
     start: d.start,
     end: d.end,
     capital: 10000,

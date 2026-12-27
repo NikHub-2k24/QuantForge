@@ -1,4 +1,6 @@
+import "@fontsource-variable/inter/latin.css";
 import "./style.css";
+import "./terminal.css";
 export const metadata = { title: "QuantForge · Research" };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
