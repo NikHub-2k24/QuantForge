@@ -23,7 +23,7 @@ python = [
 ]
 
 [dependencies]
-pyo3 = { version = "0.29", optional = true, features = ["abi3-py310"] }
+pyo3 = { version = "0.30", optional = true, features = ["abi3-py310"] }
 quantforge-storage = { workspace = true, optional = true }
 quantforge-backtester = { workspace = true, optional = true }
 quantforge-portfolio = { workspace = true, optional = true }
