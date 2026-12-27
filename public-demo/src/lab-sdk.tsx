@@ -62,11 +62,11 @@ export function Reference() {
         <summary>Strategy SDK · First run</summary>
         <h3>Write your first strategy</h3>
         <p>
-          Open Buy and hold. Set fraction to 0.5 and choose a recorded candle
-          dataset. Click Run to invest half the permitted allocation on the
-          second open. Change the condition to enter only above a moving
-          average. Save each version and compare against holding the full
-          balance.
+          Open Buy and hold and set fraction to 0.5. Export the file. In the
+          full isolated application, choose a recorded candle dataset. Click Run
+          to invest half the permitted allocation on the second open. Change the
+          condition to enter only above a moving average. Save each version and
+          compare against holding the full balance.
         </p>
         <pre>{`# @param period int 20 2 100
 

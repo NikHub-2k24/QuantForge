@@ -3,12 +3,14 @@ import shutil
 from pathlib import Path
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path=shutil.which("google-chrome"))
+    b = pw.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"))
     p = b.new_page()
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.on("request", lambda r: errors.append(r.url) if not r.url.startswith("file:") else None)
-    p.goto(Path("dist/index.html").resolve().as_uri())
+    p.on("request", lambda r: errors.append(r.url) if not r.url.startswith("https://demo.test/") else None)
+    for file in ["index.html","demo.js","style.css","icon.svg"]:
+        p.route("https://demo.test/"+file,lambda route: route.fulfill(path=Path("dist")/route.request.url.split("/")[-1]))
+    p.goto("https://demo.test/index.html")
     p.set_default_timeout(4000)
     assert p.inner_text("#count") == "100/100"
     assert p.locator("#results tr").count() == 3

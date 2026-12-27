@@ -113,7 +113,9 @@ export function Shell({
             <path d="M25 21a12 12 0 1 0-7 6" stroke="#a694ff" strokeWidth="4" />
             <path d="m8 18 6-6 15 16" stroke="#c1b6ff" strokeWidth="4" />
           </svg>
-          <a href="./index.html">QuantForge</a>
+          <span>
+            <a href="./index.html">QuantForge</a>
+          </span>
         </div>
         {[0, 1, 2, 8, 3, 4, 5, 6, 7].map((i) => {
           const name = names[i];
@@ -167,7 +169,9 @@ export function Shell({
           </button>
           <h1>{names[page]}</h1>
           <div className="health">
-            <small className="buy"><Activity /> Browser only</small>
+            <small className="buy">
+              <Activity /> Browser only
+            </small>
             <Clock />
           </div>
         </header>

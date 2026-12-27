@@ -1,0 +1,40 @@
+.brand a,
+.attribution a {
+  color: inherit;
+  text-decoration: none;
+}
+.attribution {
+  margin: 20px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.attribution a:hover,
+section a {
+  color: var(--violet);
+}
+.twins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.seek {
+  flex: 1;
+  min-width: 100px;
+}
+section form input[type="number"] {
+  max-width: 120px;
+}
+section input[type="file"] {
+  max-width: 100%;
+}
+section form select {
+  max-width: 210px;
+}
+section .inline {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .twins {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

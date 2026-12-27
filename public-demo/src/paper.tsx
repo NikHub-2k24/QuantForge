@@ -1,4 +1,4 @@
-import {get, set as saveWallet} from "idb-keyval";
+import { get, set as saveWallet } from "idb-keyval";
 import { useEffect, useState } from "react";
 import { fmt, type Frame } from "./charts";
 import { start, units, display, fill, scale, type Order } from "./wallet";
@@ -13,17 +13,29 @@ export function Paper({
   book?: Frame;
   pair: string;
 }) {
-  const key = "paper-v2:"+pair;
-  const [ready,open]=useState(false),[error,warn]=useState(false);
+  const key = "paper-v2:" + pair;
+  const [ready, open] = useState(false),
+    [error, warn] = useState(false);
   const [wallet, set] = useState(start),
     [order, submit] = useState<Order>(),
     [fills, filter] = useState(false);
-  useEffect(()=>{
-    let alive=true;
-    get(key).then(w=>{if(alive && w)set(w)}).catch(()=>warn(true)).finally(()=>{if(alive)open(true)});
-    return ()=>{alive=false}
-  },[]);
-  useEffect(()=>{if(ready) saveWallet(key,wallet).catch(()=>warn(true))},[ready,wallet]);
+  useEffect(() => {
+    let alive = true;
+    get(key)
+      .then((w) => {
+        if (alive && w) set(w);
+      })
+      .catch(() => warn(true))
+      .finally(() => {
+        if (alive) open(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (ready) saveWallet(key, wallet).catch(() => warn(true));
+  }, [ready, wallet]);
   useEffect(() => {
     if (!order) return;
     if (!book || book.time - order.time > 10000) {
@@ -41,7 +53,7 @@ export function Paper({
       submit(undefined);
     }
   }, [order, book]);
-  if(!ready)return <p>Opening account…</p>;
+  if (!ready) return <p>Opening account…</p>;
   const bid = units(book?.bids[0]?.price ?? "");
   const equity = wallet.cash + (wallet.qty * bid) / scale;
   return (
@@ -150,7 +162,7 @@ export function Paper({
       <small>
         Latest 200 orders · Click a depth quantity to prefill size. Next
         observed Kraken depth · Fill or kill · 26 bp fee · Bid mark · $10,000
-        per market · {error?"Session only":"Saved in this browser"}
+        per market · {error ? "Session only" : "Saved in this browser"}
       </small>
     </section>
   );

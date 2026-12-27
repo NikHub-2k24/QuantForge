@@ -59,7 +59,9 @@ const initial = () => ({
   files: [fresh("ma_crossover.py", starter)],
   active: 0,
 });
-const tools = init({module_or_path: new URL("ruff.wasm",document.baseURI)}).then(() =>
+const tools = init({
+  module_or_path: new URL("ruff.wasm", document.baseURI),
+}).then(() =>
   Workspace.fromToml('target-version = "py312"', PositionEncoding.Utf16),
 );
 export default function Lab() {
@@ -378,7 +380,11 @@ export default function Lab() {
           </details>
         </div>
         <div className="labside">
-          <section><h2>Editor only</h2>Python execution requires the isolated desktop runner. Edit, lint and export here. The SDK reference describes the full application.</section>
+          <section>
+            <h2>Editor only</h2>Python execution requires the isolated desktop
+            runner. Edit, lint and export here. The SDK reference describes the
+            full application.
+          </section>
           <Params
             source={draft.source}
             config={draft.config}
@@ -409,7 +415,6 @@ export default function Lab() {
           </section>
         </div>
       </div>
-
     </div>
   );
 }
