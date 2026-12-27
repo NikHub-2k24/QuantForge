@@ -1,0 +1,17 @@
+[package]
+name = "quantforge-risk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+quantforge-execution-simulator.workspace = true
+quantforge-portfolio.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+rust_decimal_macros.workspace = true

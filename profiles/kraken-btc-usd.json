@@ -1,0 +1,7 @@
+{
+  "symbol": "BTC/USD",
+  "price_increment": "0.1",
+  "qty_increment": "0.00000001",
+  "qty_min": "0.00006000",
+  "cost_min": "0.50"
+}
