@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import {
   createChart,
   CandlestickSeries,
@@ -70,11 +70,9 @@ function init(
       })
     : null;
   volume?.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-  series
-    .priceScale()
-    .applyOptions({
-      scaleMargins: { top: 0.09, bottom: volume ? 0.22 : 0.09 },
-    });
+  series.priceScale().applyOptions({
+    scaleMargins: { top: 0.09, bottom: volume ? 0.22 : 0.09 },
+  });
   const lines = studies([], config).map((l) =>
     chart.addSeries(
       LineSeries,
@@ -164,9 +162,10 @@ function init(
     },
   };
 }
+const empty: Mark[] = [];
 export function TerminalChart({
   data,
-  marks = [],
+  marks = empty,
   children,
 }: {
   data: Candle[];
@@ -189,6 +188,7 @@ export function TerminalChart({
   useEffect(() => {
     instance.current?.render(data, marks);
   }, [data, config, marks]);
+  const legend = useMemo(() => studies(data, config), [data, config]);
   const index = data.findIndex((b) => b.t === point),
     i = index < 0 ? data.length - 1 : index,
     b = data[i];
@@ -271,6 +271,9 @@ export function TerminalChart({
       {b ? (
         <>
           <div className="ticker">
+            <span>
+              {new Date(b.t).toISOString().slice(0, 19).replace("T", " ")} UTC
+            </span>
             {(["o", "h", "l", "c", "v"] as const).map((k) => (
               <span key={k}>
                 {k.toUpperCase()}{" "}
@@ -281,7 +284,7 @@ export function TerminalChart({
             ))}
           </div>
           <div className="ticker">
-            {studies(data, config).map((l) => (
+            {legend.map((l) => (
               <span key={l.label} style={{ color: l.color }}>
                 {l.label}{" "}
                 {Number.isFinite(l.values[i]) ? fmt(l.values[i]) : "warming up"}
@@ -294,6 +297,28 @@ export function TerminalChart({
       )}
       <div
         className="canvas"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          const axis = instance.current?.chart.timeScale();
+          const range = axis?.getVisibleLogicalRange();
+          if (!axis || !range) return;
+          const width = range.to - range.from;
+          const delta =
+            e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (delta)
+            axis.setVisibleLogicalRange({
+              from: range.from + delta,
+              to: range.to + delta,
+            });
+          else if (["+", "=", "-"].includes(e.key))
+            axis.setVisibleLogicalRange({
+              from: range.to - width * (e.key === "-" ? 1.2 : 0.8),
+              to: range.to,
+            });
+          else if (e.key === "Home") fit(true);
+          else return;
+          e.preventDefault();
+        }}
         role="img"
         aria-label="Interactive candlesticks"
         ref={node}

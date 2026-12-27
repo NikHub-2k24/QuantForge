@@ -525,3 +525,65 @@ summary {
 section .inline + .tabs {
   margin-top: 12px;
 }
+.windowed tbody tr {
+  height: 42px;
+  content-visibility: visible;
+}
+.windowed td {
+  padding-block: 0;
+}
+.chartpanel .toolbar {
+  white-space: normal;
+}
+.chartpanel .toolbar input {
+  min-width: 90px;
+}
+section .title {
+  padding-top: 8px;
+}
+section label:has(input[type="date"]) {
+  min-width: 143px;
+}
+section form label:has(select) {
+  min-width: 124px;
+}
+section:has(.facts) form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(154px, 1fr));
+}
+section:has(.facts) form:has(.primary) {
+  display: flex;
+}
+.tabs button:hover:not(:disabled) {
+  background: #2b2740;
+}
+@media (max-width: 600px) {
+  .title select {
+    width: 100%;
+  }
+  .health small {
+    font-size: 10px;
+  }
+  .row {
+    gap: 6px;
+  }
+  .inline label {
+    min-width: 100%;
+  }
+  .toolbar input[type="range"] {
+    min-width: 100%;
+  }
+  .title .primary {
+    width: 100%;
+  }
+  section:has(.facts) form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  section:has(.facts) form label {
+    min-width: 0;
+  }
+  section:has(.facts) form input {
+    max-width: 100%;
+  }
+}

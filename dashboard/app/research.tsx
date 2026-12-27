@@ -411,6 +411,11 @@ function Study({
               </span>
             )}
             <small>Since {p.start}</small>
+            {result && result.stride > 1 && (
+              <em>
+                Grouped · {result.stride} × {p.frame}
+              </em>
+            )}
           </div>
           {last && (
             <div className="ticker stats">

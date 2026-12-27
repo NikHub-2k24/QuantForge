@@ -10,4 +10,6 @@
 
 8. **Historical research and paper trading** — [Validated locally](PROGRESS.md#milestone-8-validation). Follow-up work includes seamless depth rotation, streaming multi-segment portfolio accounting, large trade archive stress tests and an S3-compatible restore drill.
 
+9. **Research workspace** — [Validation notes](PROGRESS.md#milestone-9-validation). Interactive charts, watchlists, saved experiments, execution analysis and paper accounting. Future work includes on-demand native-resolution historical zoom, persistent paper portfolios and server-side pagination of depth timelines.
+
 Validate each milestone before starting the next. No real-money trading is in scope.

@@ -1,4 +1,5 @@
 "use client";
+import { Windowed } from "./windowed";
 import { Storage } from "./data";
 import { useState, useEffect, memo } from "react";
 import { Frame, Plot, Ladder, clock, fmt, bars } from "./charts";
@@ -248,8 +249,7 @@ export default function Page() {
           ) : (
             <section>
               <h2>No verified recording for {pair}</h2>Choose another market or
-              Live Market Data. Synthetic fixtures are available only in
-              Synthetic Test Data.
+              Market Explorer. Select Synthetic Test Data for fixtures.
             </section>
           )}
         </>
@@ -259,7 +259,7 @@ export default function Page() {
 }
 
 function History({ dataset: d }: { dataset: Dataset }) {
-  const [range, apply] = useState([d.first, d.last]),
+  const [range, apply] = usePref("range." + d.digest, [d.first, d.last]),
     [warning, warn] = useState("");
   const query = new URLSearchParams({
     dataset: d.digest,
@@ -268,7 +268,7 @@ function History({ dataset: d }: { dataset: Dataset }) {
   }).toString();
   return (
     <>
-      <section className="range">
+      <section key={range.join()} className="range">
         <div className="row">
           <span>
             Recorded {stamp(d.first)} — {stamp(d.last)} UTC
@@ -297,7 +297,7 @@ function History({ dataset: d }: { dataset: Dataset }) {
                 name={key}
                 step="0.001"
                 required
-                defaultValue={utc(i ? d.last : d.first)}
+                defaultValue={utc(range[i])}
               />
             </label>
           ))}
@@ -717,7 +717,14 @@ const Results = memo(function Results({
 
   useEffect(() => {
     const c = new AbortController();
-    run(params, c.signal);
+    let saved = params;
+    try {
+      const raw = localStorage.getItem("qf.book." + dataset.symbol);
+      if (raw) saved = JSON.parse(raw);
+    } catch {
+      fail("Cannot restore settings from this browser.");
+    }
+    run(saved, c.signal);
     return () => c.abort();
   }, [query]);
   const r = runs[index],
@@ -960,26 +967,19 @@ const Results = memo(function Results({
             <h2>
               Simulated fills <small>{r.report.fills.length} trades</small>
             </h2>
-            <table>
-              <thead>
-                <tr>
-                  {["UTC", "Side", asset, "Price USD", "Fee USD"].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
+            <Windowed
+              headers={["UTC", "Side", asset, "Price USD", "Fee USD"]}
+              rows={r.report.fills}
+              render={(f) => (
+                <tr key={f.fill_id}>
+                  <td>{clock(f.timestamp_ns / 1e6)}</td>
+                  <td className={f.side}>{f.side}</td>
+                  <td>{f.qty}</td>
+                  <td>{fmt(f.price)}</td>
+                  <td>{fmt(f.fee_usd, 4)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {r.report.fills.map((f) => (
-                  <tr key={f.fill_id}>
-                    <td>{clock(f.timestamp_ns / 1e6)}</td>
-                    <td className={f.side}>{f.side}</td>
-                    <td>{f.qty}</td>
-                    <td>{fmt(f.price)}</td>
-                    <td>{fmt(f.fee_usd, 4)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              )}
+            />
           </section>
         </>
       )}

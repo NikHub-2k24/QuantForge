@@ -164,9 +164,9 @@ See [research assumptions](ARCHITECTURE.md#python-research-and-evaluation) for f
 
 ## Research dashboard
 
-**Candle backtest** opens by default and requires [downloaded history](#historical-research). **Historical Recorded Data** selects order-book simulation. The largest verified BTC/USD recording is preferred, followed by other observed instruments. Select the market, recording and inclusive UTC receipt-time range, then use **Apply range**. The dashboard starts a simulated MA crossover over that selection. The replay cursor changes only the visible market history. The full selected range is used for each backtest. Compare runs using Inspect and export before switching ranges, recordings or modes. Only the latest eight results for a selection remain in browser memory.
+**Overview** opens by default and requires [downloaded history](#historical-research). **Historical Replay** selects order-book simulation. The largest verified BTC/USD recording is preferred, followed by other observed instruments. Select the market, recording and inclusive UTC receipt-time range, then use **Apply range**. The dashboard runs the selected strategy over that selection. The initial strategy is MA crossover. The replay cursor changes only the visible market history. The full selected range is used for each backtest. Compare runs using Inspect and export before switching ranges, recordings or modes. Only the latest eight results for a selection remain in browser memory.
 
-**Live Market Data** streams public Kraken depth and recent trades for BTC/USD, ETH/USD and SOL/USD. The status shows connection, resynchronization, staleness or disabled access. Live mode neither sends orders nor runs a strategy. **Synthetic Test Data** explicitly selects the bundled fixture. A missing, corrupt or unsupported recording never selects synthetic data automatically.
+**Market Explorer** streams public Kraken depth and recent trades for BTC/USD, ETH/USD and SOL/USD. The status shows connection, resynchronization, staleness or disabled access. Live mode neither sends orders nor runs a strategy. **Synthetic Test Data** explicitly selects the bundled fixture. A missing, corrupt or unsupported recording never selects synthetic data automatically.
 
 ### Add real data
 
@@ -223,7 +223,7 @@ Use one ingestion process per root. Append completed YYYY-MM months for longer B
 
 Select the exchange, pair, native dataset, complete UTC days and a multiple of the source interval. The dashboard polls local ingestion progress every 30 seconds. Missing intervals block the affected run. Overview candles group adjacent bars, with the full calculation at the selected resolution. Replay moves the display only. Full-period metrics remain visible. The MA strategy targets long when the fast average exceeds the slow after warm-up. Costs are basis points per fill. See [results](PROGRESS.md#milestone-8-validation).
 
-**Live Market Data** offers a timed save. Select its digest in **Historical Recorded Data** after completion. **Paper trading** uses a separate in-tab USD wallet and virtual fill-or-kill orders. Changing market, leaving the tab mode or reloading resets the wallet. No exchange order endpoint exists.
+**Market Explorer** offers a timed save. Select its digest in **Historical Replay** after completion. **Paper trading** uses a separate in-tab USD wallet and virtual fill-or-kill orders. Changing market, leaving the tab mode or reloading resets the wallet. No exchange order endpoint exists.
 
 For rotating captures run `.venv/bin/python scripts/recorder.py --seconds 900` under a single process supervisor from this directory. Defaults cover BTC, ETH and SOL against USD. Use SIGTERM or Ctrl-C to finalize. Each segment starts a new subscription and rotates after the requested time or 100,000 events. Expect gaps during reconnect, packing and rotation. Restart checks unfinished automatic logs, packs valid logs and quarantines invalid ones. Review disk use and archive sessions periodically. A sleeping cloud instance cannot provide continuous coverage.
 
@@ -232,3 +232,22 @@ For rotating captures run `.venv/bin/python scripts/recorder.py --seconds 900` u
 Local files survive process restarts. To migrate environments, stop writers and copy data/history, data/sessions and data/recordings to private persistent storage, then restore the directories before startup. Git does not carry these files. Set QF_HISTORY consistently for ingestion, verification and the API to relocate candle and trade partitions. Keep archives private. Allow space for monthly ZIPs, DuckDB spill and daily staging files.
 
 `python scripts/archive.py prune --days 365` lists expired UTC partitions. Add --apply to delete them. This excludes download caches, depth sessions and remote objects. Optional boto3 commands `python scripts/archive.py push` and `python scripts/archive.py restore` use an existing private QF_BUCKET, optional QF_ENDPOINT and standard AWS credentials from the environment. Restore into an empty root. Only candle and trade partitions are transferred. No buckets are created. Remote storage may incur charges. The adapter was not exercised against a cloud provider.
+
+
+## Research workspace
+
+Use **Data Management** to import a closed Binance spot month or recent Kraken 4h or 1d data, verify complete-day partitions and save 15-second public Kraken recordings. The API accepts only the three supported assets and fixed providers. Use one writer per storage root. Setting QF_LIVE=0 disables dashboard acquisition and live feeds.
+
+- **Overview** opens the selected historical series. Watchlist changes use each complete archive. Chart changes use the selected range. The native interval in the dataset picker can differ from the chart timeframe.
+- **Market Explorer** switches between recorded candles and the live Kraken book. No depth is derived from candles. Live volume is limited to received trades in the rolling buffer.
+- **Historical Replay** supports scrubbing, receipt-time jumps, individual steps and playback speed. The chart only consumes trades received through the cursor. Fills can be overlaid. Results below the player always describe the full requested range.
+- **Strategy Backtesting** switches between candle research and recorded order books. The candle MA strategy can stop on peak-to-close drawdown. It exits at the next open, when available, and remains flat. Buy and hold invests all cash and ignores MA-specific limits. Cash earns zero. The book model uses native timing, constraints and depth.
+- **Strategy Comparison** overlays up to six named browser-local experiments. CSV exports the summary and JSON includes the sampled curves. Compare unlike periods or currencies with care. Delete saved experiments here before clearing site storage.
+- **Paper Trading** fills simulated market orders in full against the next observed depth or rejects them. Click a depth size to prefill quantity. Realized P&L uses average cost including fees. Remaining inventory is marked at the bid. The wallet resets on leaving that market. The latest 200 orders are retained in the tab.
+- **Settings** controls sidebar and spacing. Preferences and saved comparisons are specific to the current origin and browser.
+
+Use the mouse wheel to zoom, drag to pan, drag the lower-right resize handle to adjust chart height, or focus the chart and use plus, minus, left, right and Home. Fit, reset and fullscreen are available in the toolbar. The indicators menu configures SMA, EMA, Wilder RSI, MACD signal length, two-standard-deviation Bollinger bands, volume and cumulative HLC3 volume-weighted price. Studies use displayed OHLCV bars after warm-up. Larger ranges group bars into at most 600 display buckets. Strategy calculations retain the requested timeframe. Execution arrows identify the containing bar for up to the latest 300 fills. Use the execution table for actual prices.
+
+Candle returns use closing equity. Sharpe uses sample standard deviation and Sortino uses root mean squared negative returns across all bars, both annualized on a 365-day basis with zero hurdle. Exposure is the share of bars held. Win rate and profit factor use completed positions after costs. A zero denominator yields no ratio. Each simulated candle order has one fill. Depth simulations may produce partial fills or rejections.
+
+Charts use [TradingView Lightweight Charts™](https://www.tradingview.com/), Copyright (с) 2025 TradingView, Inc., under [Apache 2.0](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/LICENSE). Inter is bundled via Fontsource. Icons use Lucide.
