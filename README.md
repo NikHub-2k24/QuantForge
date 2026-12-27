@@ -164,7 +164,7 @@ See [research assumptions](ARCHITECTURE.md#python-research-and-evaluation) for f
 
 ## Research dashboard
 
-**Historical Recorded Data** opens by default. The largest verified BTC/USD recording is preferred, followed by other observed instruments. Select the market, recording and inclusive UTC receipt-time range, then use **Apply range**. The dashboard starts a simulated MA crossover over that selection. The replay cursor changes only the visible market history. The full selected range is used for each backtest. Compare runs using Inspect and export before switching ranges, recordings or modes. Only the latest eight results for a selection remain in browser memory.
+**Candle backtest** opens by default and requires [downloaded history](#historical-research). **Historical Recorded Data** selects order-book simulation. The largest verified BTC/USD recording is preferred, followed by other observed instruments. Select the market, recording and inclusive UTC receipt-time range, then use **Apply range**. The dashboard starts a simulated MA crossover over that selection. The replay cursor changes only the visible market history. The full selected range is used for each backtest. Compare runs using Inspect and export before switching ranges, recordings or modes. Only the latest eight results for a selection remain in browser memory.
 
 **Live Market Data** streams public Kraken depth and recent trades for BTC/USD, ETH/USD and SOL/USD. The status shows connection, resynchronization, staleness or disabled access. Live mode neither sends orders nor runs a strategy. **Synthetic Test Data** explicitly selects the bundled fixture. A missing, corrupt or unsupported recording never selects synthetic data automatically.
 
@@ -203,4 +203,32 @@ Use Node 24. The dashboard proxies requests on port 3000 to the API on loopback 
 - Candles use the last 100 populated exchange-time buckets from prints received so far. No empty candle is invented. Trade timestamps within a millisecond retain receipt order. Depth never interpolates. Replay speed is approximate and depends on request latency.
 - Initial allocation is 50% for BTC, 2% for ETH and 0.1% for SOL to accommodate the existing five-unit risk limit with $100,000 simulated capital. Orders can still be rejected. The dashboard uses the generic execution model with configurable fees, latency and slippage. The BTC-only CLI venue profile is not applied to other assets.
 - Equity and drawdown use every engine mark. The plot keeps extrema and original index positions for large runs. JSON export preserves the full curve, fills, parameters, dataset digest and window. Missing risk ratios display a dash. Short captures cannot substantiate long-term performance.
-- The startup budget is 200,000 events across all loaded datasets including the fixture. Larger workloads belong in the CLI or Python SDK. Live mode displays up to 500 recent trades since synchronization and does not archive them automatically. Use the recorder and pack command for durable history.
+- Interactive depth replay accepts up to 200,000 events per recording. Larger workloads belong in the CLI or Python SDK. Live mode displays up to 500 recent trades since synchronization. Save next 15 seconds starts a separate public capture. Use the recorder and pack command for durable history.
+
+## Historical research
+
+Run from the repository root with Python 3.12. The API uses .venv/bin/python when present and otherwise python on PATH. Install scripts/requirements-storage.txt in that interpreter. Build both release binaries with `cargo build --release --locked` and start the existing dashboard and API. No exchange keys are needed.
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -r scripts/requirements-storage.txt
+.venv/bin/python scripts/history.py binance BTC,ETH,SOL 2025-01 2025-02 2025-03
+.venv/bin/python scripts/verify_history.py
+.venv/bin/python scripts/history.py kraken BTC,ETH,SOL 4h 1d
+.venv/bin/python scripts/history.py trades BTC 2017-08
+.venv/bin/python scripts/history.py catalog
+```
+
+Use one ingestion process per root. Append completed YYYY-MM months for longer Binance history. The trades command stores individual trades for offline analysis only. [Binance Spot archives](https://github.com/binance/binance-public-data) quote USDT. [Kraken OHLC](https://docs.kraken.com/api/docs/rest-api/get-ohlc-data/) quotes USD and returns a rolling window of approximately 720 bars. The last open bar is discarded. Re-run regularly to extend coverage. Requests are paced. Stop on HTTP errors and respect Retry-After before resuming. Review exchange terms before using or sharing data. No market archives are distributed here.
+
+Select the exchange, pair, native dataset, complete UTC days and a multiple of the source interval. The dashboard polls local ingestion progress every 30 seconds. Missing intervals block the affected run. Overview candles group adjacent bars, with the full calculation at the selected resolution. Replay moves the display only. Full-period metrics remain visible. The MA strategy targets long when the fast average exceeds the slow after warm-up. Costs are basis points per fill. See [results](PROGRESS.md#milestone-8-validation).
+
+**Live Market Data** offers a timed save. Select its digest in **Historical Recorded Data** after completion. **Paper trading** uses a separate in-tab USD wallet and virtual fill-or-kill orders. Changing market, leaving the tab mode or reloading resets the wallet. No exchange order endpoint exists.
+
+For rotating captures run `.venv/bin/python scripts/recorder.py --seconds 900` under a single process supervisor from this directory. Defaults cover BTC, ETH and SOL against USD. Use SIGTERM or Ctrl-C to finalize. Each segment starts a new subscription and rotates after the requested time or 100,000 events. Expect gaps during reconnect, packing and rotation. Restart checks unfinished automatic logs, packs valid logs and quarantines invalid ones. Review disk use and archive sessions periodically. A sleeping cloud instance cannot provide continuous coverage.
+
+### Persistence and retention
+
+Local files survive process restarts. To migrate environments, stop writers and copy data/history, data/sessions and data/recordings to private persistent storage, then restore the directories before startup. Git does not carry these files. Set QF_HISTORY consistently for ingestion, verification and the API to relocate candle and trade partitions. Keep archives private. Allow space for monthly ZIPs, DuckDB spill and daily staging files.
+
+`python scripts/archive.py prune --days 365` lists expired UTC partitions. Add --apply to delete them. This excludes download caches, depth sessions and remote objects. Optional boto3 commands `python scripts/archive.py push` and `python scripts/archive.py restore` use an existing private QF_BUCKET, optional QF_ENDPOINT and standard AWS credentials from the environment. Restore into an empty root. Only candle and trade partitions are transferred. No buckets are created. Remote storage may incur charges. The adapter was not exercised against a cloud provider.

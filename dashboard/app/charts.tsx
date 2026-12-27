@@ -10,10 +10,12 @@ export const fmt = (n: unknown, d = 2) =>
 export const clock = (t: number) => new Date(t).toISOString().slice(11, 23);
 export function Plot({
   data,
+  quote = "USD",
   fractions,
   down = false,
 }: {
   data: Candle[] | number[];
+  quote?: string;
   fractions?: number[];
   down?: boolean;
 }) {
@@ -36,7 +38,7 @@ export function Plot({
             ? down
               ? "Drawdown percentage"
               : "Equity USD"
-            : "Trade candles USD"
+            : "Trade candles " + quote
         }
       >
         {[10, 50, 90, 130, 170].map((i) => (
@@ -63,7 +65,8 @@ export function Plot({
             return (
               <g key={i} stroke={color}>
                 <title>
-                  {clock(b.t)} UTC · O {b.o} H {b.h} L {b.l} C {b.c}
+                  {new Date(b.t).toISOString().slice(0, 19)} UTC · O {b.o} H{" "}
+                  {b.h} L {b.l} C {b.c}
                 </title>
                 <line x1={x} x2={x} y1={y(b.h)} y2={y(b.l)} />
                 <rect

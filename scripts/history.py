@@ -74,6 +74,8 @@ def save(con, base, rows, source, step, trade=False):
                 for row in group:
                     t = row[0]
                     key = row[1] if trade else t
+                    if trade and previous >= 0 and key != previous + 1:
+                        raise ValueError("Non-contiguous trade IDs")
                     if key <= previous or (
                         not trade and (t % step or t + step > time.time())
                     ):
@@ -82,11 +84,13 @@ def save(con, base, rows, source, step, trade=False):
                         )
                     previous = key
                     if trade:
-                        if min(map(D, row[2:])) <= 0:
+                        if not all(D(x).is_finite() and D(x) > 0 for x in row[2:]):
                             raise ValueError("Invalid trade")
                     else:
                         o, h, l, c, v = map(D, row[1:])
-                        if not (0 < l <= min(o, c) <= max(o, c) <= h and v >= 0):
+                        if not all(x.is_finite() for x in [o, h, l, c, v]) or not (
+                            0 < l <= min(o, c) <= max(o, c) <= h and v >= 0
+                        ):
                             raise ValueError("Invalid OHLCV")
                     writer.writerow(row)
             names = (
@@ -119,7 +123,8 @@ def save(con, base, rows, source, step, trade=False):
                 raise ValueError("Conflicting observations")
             tmp = Path(temp) / "part.parquet"
             con.execute(
-                f"copy ({sql} order by {key}) to '{tmp}' (format parquet, compression zstd)"
+                f"copy ({sql} order by {key}) to ? (format parquet, compression zstd)",
+                [str(tmp)],
             )
             tmp.replace(path)
             atomic(
@@ -203,11 +208,15 @@ def month(con, asset, ym, trade=False):
     if digest(path) != checksum.read_text().split()[0]:
         raise ValueError("Exchange checksum mismatch")
     checkpoint = cache / (name + ".done")
-    if checkpoint.exists() and all(
-        (base / ("date=" + iso(t)) / "info.json").exists()
-        for t in range(begin, end, DAY)
-    ):
-        return
+    if checkpoint.exists() and checkpoint.stat().st_size:
+        saved = json.loads(checkpoint.read_text())
+        if saved["archive"] == digest(path) and all(
+            (base / day / "info.json").exists()
+            and (base / day / "part.parquet").exists()
+            and digest(base / day / "part.parquet") == sha
+            for day, sha in saved["parts"].items()
+        ):
+            return
     stream = io.TextIOWrapper(zipfile.ZipFile(path).open(name[:-3] + "csv"))
     source = "Binance Spot · data.binance.vision"
 
@@ -229,7 +238,15 @@ def month(con, asset, ym, trade=False):
 
     with stream:
         save(con, base, rows(), source, 60, trade)
-    checkpoint.touch()
+    parts = {}
+    for t in range(begin, end, DAY):
+        day = "date=" + iso(t)
+        info = base / day / "info.json"
+        if info.exists():
+            parts[day] = json.loads(info.read_text())["sha256"]
+    if not parts:
+        raise ValueError("Empty archive")
+    atomic(checkpoint, dict(archive=digest(path), parts=parts))
 
 
 def kraken(con, asset, frame):

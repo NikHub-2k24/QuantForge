@@ -91,6 +91,16 @@ Three Kraken Spot v2 public WebSocket readers validate depth independently. Disc
 
 ## Release resource model
 
-Each verified event vector and its serialized depth frames remain resident under a combined 200,000-event cap. Frames are serialized incrementally with byte offsets. Timeline and book selection avoid sending a full depth history to the browser. Two blocking worker permits bound backtest concurrency. Each job retains the full portfolio curve and report through serialization. Event limits bound counts rather than exact bytes. Use the streaming CLI and process limits for larger jobs.
+The service indexes legacy recordings individually and caches one selected recording with serialized depth frames. The interactive limit is 200,000 events per recording. In-flight requests may retain earlier selections. Frames are serialized incrementally with byte offsets. Timeline and book selection avoid sending a full depth history to the browser. Two blocking worker permits bound backtest concurrency. Each job retains the full portfolio curve and report through serialization. Event limits bound counts rather than exact bytes. Use the streaming CLI and process limits for larger jobs.
 
 The packaged source identifies its Git commit in the tar header. The package contains lockfiles for Rust and Node. Python dependencies use compatibility ranges, except for pinned DuckDB. Record the resolved Python environment when reproducing experiments.
+
+## Historical market data
+
+Axum exposes GET /api/history for the catalog, POST /api/history for comparisons and POST /api/session for timed captures. Two shared permits bound concurrent research jobs. The worker runs fixed Python entry points. The browser supplies JSON parameters and never chooses executable paths or shell commands. Keep these routes private. Timed captures write files and require disk monitoring.
+
+Binance ingestion verifies SHA-256 before streaming CSV out of a ZIP. Timestamps normalize from milliseconds or microseconds. Kraken drops the open interval. DuckDB merges identical rows, rejects conflicting keys and writes Zstandard Parquet under exchange, symbol, type, frame and UTC date. Each partition has a digest and metadata. Rerunning uses a local download cache and per-archive checkpoints. Readers verify selected partition digests. A crash between data and metadata replacement can require restoring the affected day from a verified archive. Avoid concurrent writers.
+
+The candle worker prunes by day and reads 16-day batches under a 64 MB DuckDB memory setting. This is not a process RSS guarantee. Sorted batches feed decimal portfolios and rolling sums. Only completed bars affect the next open. Hold enters on the second open. No leverage, shorts, forced closing trade, intrabar stop model, depth inference or liquidity guarantees. Drawdown uses the initial balance and close marks. Chart output is bounded at 600 groups. Catalog metadata grows with partition count.
+
+Order books use strict native Kraken event replay. Rotated sessions are indexed by source digest and loaded on demand. Browser paper orders consume visible levels on the next newer depth timestamp. The wallet uses fixed-point arithmetic, a 26 bp fee and bid marking. Interrupted feeds cancel pending orders. This sampled model omits queue priority, market impact and exchange acknowledgements. It cannot transmit orders.

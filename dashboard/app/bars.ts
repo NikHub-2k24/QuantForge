@@ -23,5 +23,17 @@ export function bars(frames: Pick<Frame, "time" | "trade">[], seconds: number) {
       b.l = Math.min(b.l, p);
     }
   }
-  return bins.slice(-100);
+  if (bins.length <= 600) return bins;
+  const stride = Math.ceil(bins.length / 600);
+  const result: Candle[] = [];
+  bins.forEach((b, i) => {
+    if (i % stride === 0) result.push({ ...b });
+    else {
+      const current = result[result.length - 1];
+      current.h = Math.max(current.h, b.h);
+      current.l = Math.min(current.l, b.l);
+      current.c = b.c;
+    }
+  });
+  return result;
 }

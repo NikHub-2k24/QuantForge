@@ -66,6 +66,7 @@ jobs:
           python -m pip install --only-binary=:all: -r scripts/requirements-storage.txt
           BIN="target/debug/quantforge"
           if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
+          python -m unittest discover -s scripts -p test_history.py
           python scripts/verify_storage.py --binary "$BIN" "$RUNNER_TEMP/quantforge-smoke/synthetic.jsonl"
 
       - name: Build and test the Python research wheel

@@ -191,3 +191,20 @@ For each pair, a separate installed Python SDK replay read the original JSONL wh
 Resume with the README commands. The catalog is rebuilt on startup. New cloud environments require their own recorded data. The service does not download missing history or replace it with a fixture.
 
 [Hosted checks at 2f14ffc](https://github.com/NikHub-2k24/QuantForge-1/actions/runs/52002658720) passed on Ubuntu and Windows, including the release job.
+
+## Milestone 8 validation
+
+Official Binance Spot archives for 1 January through 31 March 2025 UTC passed exchange SHA-256 verification and row-by-row OHLCV comparison against Parquet. Each pair had 129,600 minutes, zero missing intervals and 2,160 hourly bars. Independent worker runs used 10,000 USDT, fast/slow windows 10/30, 10 bp fees and 2 bp adverse slippage. Execution time includes reading and comparing both strategies. Peak Linux worker RSS excludes Next.js and Axum.
+
+| Market | Strategy | Return | Fees USDT | Max drawdown | Fills | Seconds / MiB per pair |
+|---|---|---:|---:|---:|---:|---:|
+| BTC/USDT | MA | -20.16% | 848.18 | 27.08% | 95 | 0.323 / 62.1 |
+| BTC/USDT | Hold | -12.66% | 9.99 | 28.31% | 1 | |
+| ETH/USDT | MA | -46.20% | 622.82 | 50.58% | 83 | 0.308 / 62.2 |
+| ETH/USDT | Hold | -45.89% | 9.99 | 51.91% | 1 | |
+| SOL/USDT | MA | -17.09% | 908.00 | 43.58% | 93 | 0.243 / 61.8 |
+| SOL/USDT | Hold | -35.39% | 9.99 | 59.59% | 1 | |
+
+Kraken returned 720 closed 4h and 720 daily observations for each USD market. The dashboard uses complete UTC days. An August 2017 Binance BTC/USDT trade archive yielded 69,180 trades with contiguous IDs. These trades supply no depth history.
+
+Validation included 55 Rust tests, strict Clippy, six SDK tests, three history tests, the Next production build and QF_HISTORY_TEST=1 node dashboard/smoke.mjs against nine candle datasets and 13 real recordings. Browser checks exercised market changes, paper buy and sell, saving a 602-event session, range replay, exports and mobile width. Concurrent Kraken recorder testing produced six segments across rotation and graceful shutdown. Long-duration soak testing, production-scale trade archives, cross-segment simulation and remote S3 recovery remain unverified.

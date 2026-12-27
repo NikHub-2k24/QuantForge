@@ -8,4 +8,6 @@
 6. **Release preparation** — [Complete](PROGRESS.md#milestone-6-validation). Benchmarks, dependency checks, deployment, rollback and source packaging are documented. Public distribution remains a separate decision.
 7. **Real market data integration** — [Complete](PROGRESS.md#milestone-7-validation). Recorded Kraken history, public live markets and explicit synthetic tests share the private dashboard.
 
+8. **Historical research and paper trading** — [Validated locally](PROGRESS.md#milestone-8-validation). Follow-up work includes seamless depth rotation, streaming multi-segment portfolio accounting, large trade archive stress tests and an S3-compatible restore drill.
+
 Validate each milestone before starting the next. No real-money trading is in scope.

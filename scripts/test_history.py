@@ -39,3 +39,49 @@ class History(unittest.TestCase):
             next(base.rglob("*.parquet")).write_bytes(b"bad")
             with self.assertRaises(ValueError):
                 read()
+
+    def test_exchange_archive_to_report(self):
+        import zipfile
+        import history
+        import candles
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            cache.mkdir()
+            archive = cache / "BTCUSDT-1m-2025-01.zip"
+            start = history.epoch("2025-01-01")
+            rows = "".join(
+                f"{t*1000000},2,3,1,2,1\n" for t in range(start, start + DAY, 60)
+            )
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr(archive.stem + ".csv", rows)
+            checksum = archive.with_suffix(".zip.CHECKSUM")
+            checksum.write_text(history.digest(archive))
+            with (
+                patch.object(history, "ROOT", root),
+                patch.object(candles, "ROOT", root),
+            ):
+                for _ in range(2):
+                    history.ingest("binance", ["BTC"], ["2025-01"])
+                d = history.catalog()["datasets"][0]
+                self.assertEqual(d["count"], 1440)
+                result = candles.run(
+                    dict(
+                        id=d["id"],
+                        frame="1h",
+                        start=d["start"],
+                        end=d["end"],
+                        capital=100,
+                        fee=0,
+                        slip=0,
+                        fast=2,
+                        slow=3,
+                    )
+                )
+                self.assertEqual(result["count"], 24)
+                self.assertEqual(result["hold"]["equity"], 100)
+                checksum.write_text("invalid")
+                with self.assertRaises(ValueError):
+                    history.ingest("binance", ["BTC"], ["2025-01"])

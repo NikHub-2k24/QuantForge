@@ -95,3 +95,38 @@ console.log(
   "Verified unbuffered status and recording selection",
   history.length,
 );
+const long = bars(
+  Array.from({ length: 1600 }, (_, i) => ({
+    time: i * 1000,
+    trade: String(i + 1),
+  })),
+  1,
+);
+assert.ok(long.length <= 600);
+assert.equal(long[0].o, 1);
+assert.equal(long.at(-1).c, 1600);
+if (process.env.QF_HISTORY_TEST === "1") {
+  const data = await get("history");
+  assert.ok(data.datasets.length);
+  for (const d of data.datasets) {
+    const response = await fetch(api + "history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: d.id,
+        start: d.start,
+        end: d.end,
+        frame: d.frame === "1m" ? "1h" : d.frame,
+        capital: 10000,
+        fee: 10,
+        slip: 2,
+        fast: 10,
+        slow: 30,
+      }),
+    });
+    const report = await response.json();
+    assert.ok(report.chart.length && report.chart.length <= 600);
+    assert.ok(report.hold.trades === 1 && Number.isFinite(report.cross.pct));
+  }
+  console.log("Verified candle datasets", data.datasets.length);
+}

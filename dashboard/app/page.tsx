@@ -1,7 +1,10 @@
 "use client";
 import { useState, useEffect, memo } from "react";
 import { Frame, Plot, Ladder, clock, fmt, bars } from "./charts";
+import { Research } from "./research";
+import { Paper, SaveSession } from "./paper";
 const defaults = {
+  capital: 100000,
   strategy: "cross",
   fast: 5,
   slow: 16,
@@ -11,6 +14,7 @@ const defaults = {
   latency: 0,
 };
 const controls = {
+  capital: "Initial USD",
   fast: "Fast window",
   slow: "Slow window",
   allocation: "Allocation %",
@@ -96,9 +100,11 @@ const modes = [
   "Historical Recorded Data",
   "Live Market Data",
   "Synthetic Test Data",
+  "Candle backtest",
+  "Paper trading",
 ] as const;
 export default function Page() {
-  const [mode, choose] = useState<number>(0),
+  const [mode, choose] = useState<number>(3),
     [pair, pick] = useState("BTC/USD"),
     [id, setId] = useState("");
   const [catalog, setCatalog] = useState<{
@@ -112,14 +118,14 @@ export default function Page() {
       .then((data) => {
         setCatalog(data);
         const first = data.datasets.find((d) => !d.synthetic);
-        if (first) pick(first.symbol);
+        if (first && !data.pairs.includes(pair)) pick(first.symbol);
       })
       .catch(() => {
         if (!c.signal.aborted)
           fail("Dataset catalog unavailable. Check the API and reload.");
       });
     return () => c.abort();
-  }, []);
+  }, [mode]);
   const options =
     catalog?.datasets.filter(
       (d) => d.symbol === pair && d.synthetic === (mode === 2),
@@ -133,9 +139,9 @@ export default function Page() {
         <small>Simulation only</small>
       </header>
       <nav>
-        {modes.map((m, i) => (
+        {[3, 0, 1, 4, 2].map((i) => (
           <button
-            key={m}
+            key={i}
             aria-pressed={mode === i}
             onClick={() => {
               choose(i);
@@ -143,11 +149,13 @@ export default function Page() {
               if (i === 2) pick("BTC/USD");
             }}
           >
-            {m}
+            {modes[i]}
           </button>
         ))}
       </nav>
-      {!catalog ? (
+      {mode === 3 ? (
+        <Research />
+      ) : !catalog ? (
         <p>{error || "Checking dataset availability…"}</p>
       ) : (
         <>
@@ -166,10 +174,10 @@ export default function Page() {
                 </option>
               ))}
             </select>
-            {mode !== 1 && (
+            {mode !== 1 && mode !== 4 && (
               <>
                 <em className={mode === 0 ? "real" : ""}>
-                  {mode === 0 ? "Kraken · recorded" : "Synthetic fixture"}
+                  {mode === 0 ? "Kraken · order book" : "Synthetic fixture"}
                 </em>
                 <span>{options.length} available</span>
                 {selected && (
@@ -190,10 +198,16 @@ export default function Page() {
               </>
             )}
           </div>
-          {mode === 1 ? (
-            <Live key={pair} pair={pair} />
+          {mode === 1 || mode === 4 ? (
+            <Live key={mode + pair} paper={mode === 4} pair={pair} />
           ) : selected ? (
-            <History key={selected.digest} dataset={selected} />
+            <>
+              <small>
+                Order book backtest · Recorded depth, limited liquidity and
+                simulated latency. No exchange queue guarantees.
+              </small>
+              <History key={selected.digest} dataset={selected} />
+            </>
           ) : (
             <section>
               <h2>No verified recording for {pair}</h2>Choose another market or
@@ -394,7 +408,7 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
   );
 }
 
-function Live({ pair }: { pair: string }) {
+function Live({ pair, paper }: { pair: string; paper: boolean }) {
   const [feed, update] = useState<Feed>({ status: "Connecting", trades: [] });
   useEffect(() => {
     const source = new EventSource(
@@ -427,6 +441,14 @@ function Live({ pair }: { pair: string }) {
           trades
         </span>
       </div>
+      {paper ? (
+        <Paper
+          pair={pair}
+          book={feed.status === "Connected" ? feed.book : undefined}
+        />
+      ) : (
+        <SaveSession pair={pair} />
+      )}
       <Market
         live
         pair={pair}
@@ -475,6 +497,11 @@ function Market({
             ))}
           </select>
         </h2>
+        {trades.length > 600 && (
+          <small>
+            Overview groups up to 600 display bars across the selected range.
+          </small>
+        )}
         <strong>{candles.length ? "$" + fmt(candles.at(-1)?.c) : "—"}</strong>
         <Plot data={candles} />
         <div className="row">
@@ -621,13 +648,15 @@ const Results = memo(function Results({
                 }
                 step={k === "allocation" ? 0.01 : 1}
                 max={
-                  k === "allocation"
-                    ? 100
-                    : k === "latency"
-                      ? 60000
-                      : ["fast", "slow"].includes(k)
-                        ? 10000
-                        : 500
+                  k === "capital"
+                    ? 1000000000
+                    : k === "allocation"
+                      ? 100
+                      : k === "latency"
+                        ? 60000
+                        : ["fast", "slow"].includes(k)
+                          ? 10000
+                          : 500
                 }
                 value={params[k]}
                 onChange={(e) => configure({ ...params, [k]: +e.target.value })}
