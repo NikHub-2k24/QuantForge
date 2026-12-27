@@ -1,0 +1,251 @@
+.labgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 322px;
+  gap: var(--gap);
+  align-items: start;
+}
+.labbar {
+  margin-bottom: var(--gap);
+}
+.labbar small {
+  margin-left: auto;
+}
+.lab button,
+.log summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lab svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.codepane {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.codepane .tabs {
+  margin: 0;
+  flex-wrap: nowrap;
+  overflow: auto;
+  background: #0e1016;
+  gap: 0;
+}
+.codepane .tabs button {
+  white-space: nowrap;
+  flex: none;
+  border-radius: 0;
+  padding: 12px;
+  border-bottom: 2px solid transparent;
+}
+.codepane .tabs button[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: #1b1c29;
+}
+.edittools {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.edittools button,
+.log button {
+  font-size: 12px;
+  background: none;
+  border: 0;
+  color: #c2cadd;
+}
+.editor {
+  height: 50vh;
+  min-height: 240px;
+  overflow: auto;
+  resize: vertical;
+  background: #10131b;
+}
+.editor > .cm-theme-dark,
+.editor > div {
+  height: 100%;
+}
+.editor .cm-editor,
+.editor .cm-gutters {
+  background: #10131b;
+  color: #dfe4ef;
+  border: 0;
+}
+.editor .cm-scroller,
+.log pre {
+  font:
+    13px/1.7 ui-monospace,
+    monospace;
+}
+.editor .cm-line {
+  padding-left: 10px;
+}
+.editor .cm-gutters {
+  color: #78849f;
+}
+.editor .cm-content {
+  padding-block: 15px;
+}
+.editor .cm-tooltip {
+  font-size: 12px;
+  padding: 4px;
+  max-width: 100%;
+}
+.log {
+  border-top: 1px solid var(--line);
+  min-height: 45px;
+  padding: 13px;
+  overflow: auto;
+  max-height: 42vh;
+}
+.log summary {
+  font-weight: 600;
+}
+.log pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #b5c1d4;
+}
+.log button {
+  display: block;
+  color: #ff9c91;
+  text-align: left;
+}
+.labside {
+  min-width: 0;
+}
+.labside section button {
+  margin: 3px;
+}
+@media (max-width: 1060px) {
+  .labgrid {
+    display: block;
+  }
+  .codepane {
+    margin-bottom: 16px;
+  }
+}
+.paramgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.lab label {
+  min-width: 0;
+}
+.reference pre {
+  white-space: pre-wrap;
+  color: #c3b3ff;
+  font: 12px/1.55 monospace;
+}
+.reference summary {
+  font-weight: 600;
+}
+.labgrid {
+  grid-template-columns: minmax(0, 1fr) 344px;
+}
+.runbox form {
+  display: block;
+}
+.runbox form > label {
+  display: block;
+  margin-bottom: 12px;
+}
+.runbox form > button {
+  margin: 15px 0 12px;
+  justify-content: center;
+  width: 100%;
+}
+.runbox button small {
+  color: inherit;
+  opacity: 0.75;
+  margin-left: auto;
+}
+.runbox h2 em {
+  margin-left: auto;
+}
+.runbox .paramgrid input {
+  padding: 8px 6px;
+}
+.runbox .inline {
+  font-size: 11px;
+  gap: 4px;
+}
+.runbox [role="alert"] {
+  overflow-wrap: anywhere;
+}
+.labplot {
+  overflow: auto;
+  resize: vertical;
+  min-height: 140px;
+  max-height: 85vh;
+  margin-bottom: 12px;
+}
+.labresults {
+  margin-top: var(--gap);
+}
+.labresults .facts {
+  grid-template-columns: repeat(6, 1fr);
+}
+.labresults .plot {
+  height: 220px;
+}
+.lab .editor {
+  height: 60vh;
+}
+.lab .log {
+  min-height: 115px;
+}
+.lab .cm-editor {
+  font-family: ui-monospace, monospace;
+}
+@media (max-width: 1060px) {
+  .labresults .facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .labbar select {
+    flex: 1 1 135px;
+  }
+  .labbar small {
+    width: 100%;
+  }
+  .labresults .facts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .lab .editor {
+    height: 47vh;
+  }
+}
+.labside .runbox .primary:disabled {
+  cursor: not-allowed;
+}
+.lab .log > button:last-child {
+  color: #c3b4ff;
+  padding: 2px;
+}
+.lab .log pre {
+  margin-bottom: 5px;
+}
+.labresults .scroll {
+  max-height: 360px;
+}
+@media (max-width: 650px) {
+  .lab .cm-scroller {
+    font-size: 12px;
+  }
+  .labside section:first-child {
+    margin-top: 8px;
+  }
+  .edittools button {
+    font-size: 11px;
+    padding: 5px;
+  }
+  .lab .log pre {
+    font-size: 12px;
+  }
+}
