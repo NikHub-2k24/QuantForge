@@ -144,3 +144,80 @@
 .reference summary {
   font-weight: 600;
 }
+.labgrid {
+  grid-template-columns: minmax(0, 1fr) 344px;
+}
+.runbox form {
+  display: block;
+}
+.runbox form > label {
+  display: block;
+  margin-bottom: 12px;
+}
+.runbox form > button {
+  margin: 15px 0 12px;
+  justify-content: center;
+  width: 100%;
+}
+.runbox button small {
+  color: inherit;
+  opacity: 0.75;
+  margin-left: auto;
+}
+.runbox h2 em {
+  margin-left: auto;
+}
+.runbox .paramgrid input {
+  padding: 8px 6px;
+}
+.runbox .inline {
+  font-size: 11px;
+  gap: 4px;
+}
+.runbox [role="alert"] {
+  overflow-wrap: anywhere;
+}
+.labplot {
+  overflow: auto;
+  resize: vertical;
+  min-height: 140px;
+  max-height: 85vh;
+  margin-bottom: 12px;
+}
+.labresults {
+  margin-top: var(--gap);
+}
+.labresults .facts {
+  grid-template-columns: repeat(6, 1fr);
+}
+.labresults .plot {
+  height: 220px;
+}
+.lab .editor {
+  height: 60vh;
+}
+.lab .log {
+  min-height: 115px;
+}
+.lab .cm-editor {
+  font-family: ui-monospace, monospace;
+}
+@media (max-width: 1060px) {
+  .labresults .facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .labbar select {
+    flex: 1 1 135px;
+  }
+  .labbar small {
+    width: 100%;
+  }
+  .labresults .facts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .lab .editor {
+    height: 47vh;
+  }
+}

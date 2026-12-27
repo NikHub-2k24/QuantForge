@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import "./lab.css";
 
+import { Controls, LabResults, type LabResult } from "./lab-run";
+import type { Experiment } from "./experiments";
 import { templates } from "./templates";
 import { Params, Reference } from "./lab-sdk";
 const starter = templates["MA crossover"];
@@ -62,6 +64,8 @@ const tools = init().then(() =>
   Workspace.fromToml('target-version = "py312"', PositionEncoding.Utf16),
 );
 export default function Lab() {
+  const [result, receive] = useState<LabResult>(),
+    [saved, refresh] = useState<Experiment[]>([]);
   const [project, load] = useState<Project>(),
     [status, note] = useState("Opening IndexedDB…"),
     [message, report] = useState(
@@ -241,6 +245,10 @@ export default function Lab() {
       className="lab"
       onKeyDownCapture={(e) => {
         if (e.ctrlKey || e.metaKey) {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            document.getElementById("run-lab")?.click();
+          }
           if (e.key === "s") {
             e.preventDefault();
             save();
@@ -272,6 +280,33 @@ export default function Lab() {
           <option value="">Open example…</option>
           {Object.keys(templates).map((t) => (
             <option key={t}>{t}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Restore experiment"
+          value=""
+          onFocus={() => {
+            try {
+              refresh(
+                JSON.parse(localStorage.getItem("qf.runs") || "[]").filter(
+                  (r: Experiment) => r.lab,
+                ),
+              );
+            } catch {
+              report("Experiments unavailable");
+            }
+          }}
+          onChange={(e) => {
+            const a = saved[+e.target.value]?.lab;
+            if (a)
+              create(a.source, "restored_" + files.length + ".py", a.config);
+          }}
+        >
+          <option value="">Restore experiment…</option>
+          {saved.map((r, i) => (
+            <option value={i} key={r.name}>
+              {r.name}
+            </option>
           ))}
         </select>
         <button onClick={() => create(starter, "strategy.py")}>
@@ -373,6 +408,14 @@ export default function Lab() {
           </details>
         </div>
         <div className="labside">
+          <Controls
+            key={active}
+            draft={draft}
+            update={(config) => change({ config })}
+            receive={receive}
+            report={report}
+            jump={jump}
+          />
           <Params
             source={draft.source}
             config={draft.config}
@@ -403,6 +446,7 @@ export default function Lab() {
           </section>
         </div>
       </div>
+      {result && <LabResults key={result.runtime} r={result} />}
     </div>
   );
 }

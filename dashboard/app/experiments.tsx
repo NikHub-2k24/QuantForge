@@ -13,7 +13,17 @@ export type Experiment = {
   returnPct: number;
   drawdown: number;
   fees: number;
-  slip: number;
+  slip: number | null;
+  lab?: {
+    name: string;
+    source: string;
+    config: Record<string, string | number | boolean>;
+    sourceHash: string;
+    datasetHash: string;
+    engine: string;
+    image: string;
+    sdkHash: string;
+  };
   orders: number;
   fills: number;
   sharpe: number | null;
@@ -23,7 +33,11 @@ export type Experiment = {
   curve: number[][];
 };
 function exportRuns(runs: Experiment[], csv: boolean) {
-  const rows = runs.map(({ curve, ...r }) => r);
+  const rows = runs.map(({ curve, lab, ...r }) => ({
+    ...r,
+    sourceHash: lab?.sourceHash ?? "",
+    engine: lab?.engine ?? "",
+  }));
   const quote = (v: unknown) => {
     const s = String(v ?? "");
     return (
