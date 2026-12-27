@@ -128,3 +128,19 @@
     margin-bottom: 16px;
   }
 }
+.paramgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.lab label {
+  min-width: 0;
+}
+.reference pre {
+  white-space: pre-wrap;
+  color: #c3b3ff;
+  font: 12px/1.55 monospace;
+}
+.reference summary {
+  font-weight: 600;
+}

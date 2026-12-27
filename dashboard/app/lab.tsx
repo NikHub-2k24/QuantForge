@@ -22,8 +22,9 @@ import {
 } from "lucide-react";
 import "./lab.css";
 
-const starter =
-  "# A long-only candle strategy\ndef on_candle(ctx, bar):\n    if not ctx.position:\n        ctx.buy()\n";
+import { templates } from "./templates";
+import { Params, Reference } from "./lab-sdk";
+const starter = templates["MA crossover"];
 const hints: Record<string, string> = {
   buy: "buy(fraction=1.0) · Enter long at next candle open",
   sell: "sell() · Exit at next candle open",
@@ -54,7 +55,7 @@ const fresh = (name: string, source: string): Draft => ({
   config: {},
 });
 const initial = () => ({
-  files: [fresh("first_strategy.py", starter)],
+  files: [fresh("ma_crossover.py", starter)],
   active: 0,
 });
 const tools = init().then(() =>
@@ -252,6 +253,27 @@ export default function Lab() {
       }}
     >
       <div className="inline labbar">
+        <select
+          aria-label="Open example"
+          value=""
+          onChange={(e) => {
+            const n = e.target.value;
+            const source = templates[n as keyof typeof templates];
+            if (source)
+              create(
+                source,
+                n.toLowerCase().replaceAll(" ", "_") +
+                  "_" +
+                  files.length +
+                  ".py",
+              );
+          }}
+        >
+          <option value="">Open example…</option>
+          {Object.keys(templates).map((t) => (
+            <option key={t}>{t}</option>
+          ))}
+        </select>
         <button onClick={() => create(starter, "strategy.py")}>
           + New file
         </button>
@@ -351,6 +373,12 @@ export default function Lab() {
           </details>
         </div>
         <div className="labside">
+          <Params
+            source={draft.source}
+            config={draft.config}
+            update={(config) => change({ config })}
+          />
+          <Reference />
           <section>
             <h2>
               <History />
