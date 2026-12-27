@@ -1,4 +1,9 @@
 "use client";
+import dynamic from "next/dynamic";
+const Lab = dynamic(() => import("./lab"), {
+  ssr: false,
+  loading: () => <section>Opening Strategy Lab…</section>,
+});
 import { Windowed } from "./windowed";
 import { Storage } from "./data";
 import { useState, useEffect, memo } from "react";
@@ -187,7 +192,9 @@ export default function Page() {
           </button>
         </div>
       )}
-      {page === 6 ? (
+      {page === 8 ? (
+        <Lab />
+      ) : page === 6 ? (
         <Storage />
       ) : page === 5 ? (
         <Compare />
