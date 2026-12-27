@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./terminal.css";

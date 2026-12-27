@@ -125,3 +125,12 @@ logs/
 Thumbs.db
 .next/
 next-env.d.ts
+
+# Local credentials and research scratch files
+.netrc
+.npmrc
+.pypirc
+.aws/
+*.jks
+*.kubeconfig
+*.partial

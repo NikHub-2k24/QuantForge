@@ -213,7 +213,7 @@ fn catalog(paths: Vec<PathBuf>, enabled: bool) -> Research {
                 datasets.push(Entry { info: d.info, path })
             }
             Ok(_) => {}
-            Err(e) => eprintln!("Unavailable {}: {e}", path.display()),
+            Err(_) => eprintln!("Skipped unavailable or invalid recording"),
         }
     }
     datasets.sort_by_key(|d| {
@@ -369,6 +369,29 @@ async fn run(
     })?
 }
 
+async fn browser_guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let headers = req.headers();
+    let foreign = headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v != "same-origin" && v != "none");
+    let invalid_host = headers
+        .get("host")
+        .is_none_or(|v| v != "127.0.0.1:8787" && v != "localhost:8787");
+    if foreign || invalid_host {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(req).await;
+    response.headers_mut().insert(
+        "x-content-type-options",
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     let enabled = std::env::var("QF_LIVE").as_deref() != Ok("0");
@@ -420,6 +443,8 @@ async fn main() -> Result<(), Error> {
         .route("/api/book", get(live::book))
         .route("/api/live", get(live::stream))
         .route("/api/backtest", post(run))
+        .layer(axum::extract::DefaultBodyLimit::max(65536))
+        .layer(axum::middleware::from_fn(browser_guard))
         .with_state(state);
     let server =
         async { axum::serve(tokio::net::TcpListener::bind("127.0.0.1:8787").await?, app).await };

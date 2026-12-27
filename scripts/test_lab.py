@@ -74,3 +74,16 @@ class Isolation(unittest.TestCase):
     def test_invalid_source(self):
         with self.assertRaisesRegex(ValueError, "Line 1: SyntaxError"):
             self.send("def broken(:")
+
+
+class FailClosed(unittest.TestCase):
+    def test_missing_isolation_never_starts_guest(self):
+        from unittest.mock import patch
+        from lab_runner import isolated
+
+        for info in [b"[]", b'["name=seccomp"]', b'["name=rootless"]']:
+            with patch("subprocess.check_output", return_value=info), patch("subprocess.Popen") as start:
+                with self.assertRaisesRegex(ValueError, "Rootless Docker"):
+                    with isolated(None):
+                        self.fail("Unexpected execution")
+                start.assert_not_called()

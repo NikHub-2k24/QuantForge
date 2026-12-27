@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2
@@ -20,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -66,7 +71,7 @@ jobs:
           python -m pip install --only-binary=:all: -r scripts/requirements-storage.txt
           BIN="target/debug/quantforge"
           if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
-          python -m unittest discover -s scripts -p test_history.py
+          python -m unittest discover -s scripts -p 'test_*.py'
           python scripts/verify_storage.py --binary "$BIN" "$RUNNER_TEMP/quantforge-smoke/synthetic.jsonl"
 
       - name: Build and test the Python research wheel
@@ -86,6 +91,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -121,3 +128,20 @@ jobs:
           trap 'kill "$web" "$api" || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3000/api/health
           node smoke.mjs
+          python -m pip install playwright==1.55.0
+          python - <<'PY'
+          import base64, shutil
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch(executable_path=shutil.which("google-chrome"))
+              page = browser.new_page(viewport={"width": 1380, "height": 920})
+              page.goto("http://127.0.0.1:3000/")
+              for name, label in [("strategy","Strategy Lab"),("replay","Historical Replay")]:
+                  page.get_by_text(label,exact=True).first.click(timeout=15000)
+                  page.wait_for_timeout(2000)
+                  data = base64.b64encode(page.screenshot(type="jpeg",quality=84)).decode()
+                  print("QFIMAGE",name,len(data))
+                  for i in range(0,len(data),3000):
+                      print("QFJPEG",name,data[i:i+3000])
+              browser.close()
+          PY

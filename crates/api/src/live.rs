@@ -99,8 +99,8 @@ async fn listen(symbol: String, shared: Shared) {
             feed.reset("Reconnecting");
             feed.retries += 1;
         }
-        if let Err(e) = result {
-            eprintln!("{symbol} public stream: {e}");
+        if result.is_err() {
+            eprintln!("{symbol} public stream interrupted");
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }

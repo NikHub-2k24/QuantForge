@@ -1,5 +1,10 @@
 # QuantForge changelog
 
+## Unreleased
+
+- Added historical candle research, paper simulation and Strategy Lab with optional isolated Python execution.
+- Documented private reporting, contributor checks and third-party notices. Added scheduled dependency reviews.
+
 ## 0.1.0 — source release candidate
 
 - Record public Kraken BTC/USD market data and replay verified JSONL or partitioned Parquet with deterministic book validation.

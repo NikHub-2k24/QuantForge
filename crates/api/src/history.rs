@@ -16,6 +16,7 @@ fn worker(script: &str, args: &[&str], input: Value) -> Result<Vec<u8>, Error> {
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()?;
     if !input.is_null() {
         child
@@ -50,7 +51,7 @@ async fn request(
     .map(|v| (JSON, v.into()))
     .ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
-        "Worker failed. Check server logs and data availability.".into(),
+        "Worker failed. Check dependencies and data availability.".into(),
     ))
 }
 pub async fn list(State(s): State<Arc<Research>>) -> Result<Body, Failure> {
@@ -160,9 +161,13 @@ fn enabled() -> bool {
         && std::env::var("QF_LAB").as_deref() == Ok("1")
 }
 
-pub async fn status() -> Json<Value> {
+pub async fn status(State(s): State<Arc<Research>>) -> Json<Value> {
+    let Ok(permit) = s.slots.clone().try_acquire_owned() else {
+        return Json(json!({"enabled":false}));
+    };
     let ready = enabled()
-        && tokio::task::spawn_blocking(|| {
+        && tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             worker("scripts/lab_runner.py", &["--probe"], Value::Null).is_ok()
         })
         .await

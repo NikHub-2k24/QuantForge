@@ -1,6 +1,6 @@
 """UTC spot history. Run from the workspace root."""
 
-import calendar, csv, hashlib, io, json, os, shutil, sys, tempfile, time, urllib.request, zipfile
+import calendar, csv, hashlib, io, json, os, sys, tempfile, time, urllib.request, zipfile
 from datetime import date, timedelta
 from decimal import Decimal as D
 from itertools import groupby
@@ -175,14 +175,28 @@ def catalog():
     )
 
 
+def bounded_copy(response, out, limit):
+    while chunk := response.read(1024 * 1024):
+        limit -= len(chunk)
+        if limit < 0:
+            raise ValueError("Exchange download exceeds size limit")
+        out.write(chunk)
+
+
 def fetch(url, path):
     if path.exists():
         return
     time.sleep(1.1)
     tmp = path.with_suffix(".partial")
-    with urllib.request.urlopen(url, timeout=60) as response, tmp.open("wb") as out:
-        shutil.copyfileobj(response, out)
-    tmp.replace(path)
+    limit = 4096 if url.endswith(".CHECKSUM") else (
+        8 * 1024**3 if "-trades-" in url else 32 * 1024**2
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response, tmp.open("wb") as out:
+            bounded_copy(response, out, limit)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def month(con, asset, ym, trade=False):
@@ -241,6 +255,8 @@ def month(con, asset, ym, trade=False):
         archive.open(name[:-3] + "csv") as member,
         io.TextIOWrapper(member, encoding="utf-8", newline="") as stream,
     ):
+        if archive.getinfo(name[:-3] + "csv").file_size > (64 * 1024**3 if trade else 64 * 1024**2):
+            raise ValueError("Exchange CSV exceeds size limit")
         save(con, base, rows(stream), source, 60, trade)
     parts = {}
     for t in range(begin, end, DAY):
@@ -259,7 +275,9 @@ def kraken(con, asset, frame):
     time.sleep(1.2)
     url = f"https://api.kraken.com/0/public/OHLC?pair={asset}USD&interval={step//60}"
     with urllib.request.urlopen(url, timeout=30) as response:
-        data = json.load(response)
+        payload = io.BytesIO()
+        bounded_copy(response, payload, 2 * 1024**2)
+        data = json.loads(payload.getvalue())
     if data["error"]:
         raise ValueError(data["error"])
     candles = next(v for k, v in data["result"].items() if k != "last")

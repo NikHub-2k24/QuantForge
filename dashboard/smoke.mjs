@@ -176,3 +176,18 @@ assert.equal(partial.realized, units("9.454"));
 const sold = fill(partial, { ...order, buy: false, qty: units("1") }, depth);
 assert.equal(sold.cost, BigInt(0));
 assert.equal(sold.realized, sold.cash - start.cash);
+
+const page = await fetch(new URL("/", api));
+assert.equal(page.status, 200);
+assert.equal(page.headers.get("x-frame-options"), "DENY");
+assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+const policy = page.headers.get("content-security-policy");
+assert.match(policy, /frame-ancestors 'none'/);
+const nonce = policy.match(/'nonce-([^']+)'/)[1];
+assert.ok((await page.text()).includes('nonce="' + nonce + '"'));
+assert.equal((await fetch(api + "health", { headers: { Origin: "https://example.invalid" } })).status, 403);
+assert.equal((await fetch(api + "history", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify("a".repeat(65536)),
+})).status, 413);
+console.log("Verified browser protections and request limit");

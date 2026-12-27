@@ -6,6 +6,16 @@ from history import save, db, DAY
 
 
 class History(unittest.TestCase):
+    def test_download_limit(self):
+        from history import bounded_copy
+        from io import BytesIO
+        output = BytesIO()
+        bounded_copy(BytesIO(b"abc"), output, 3)
+        self.assertEqual(output.getvalue(), b"abc")
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            bounded_copy(BytesIO(b"abcd"), output, 3)
+        self.assertEqual(output.getvalue(), b"abc")
+
     def test_next_open_and_costs(self):
         data = [
             (i, D(o), D(100), D(1), D(c), 0)
