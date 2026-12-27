@@ -63,6 +63,16 @@ class History(unittest.TestCase):
                 patch.object(history, "ROOT", root),
                 patch.object(candles, "ROOT", root),
             ):
+                # Fail mid-stream and retain the archive reference so garbage
+                # collection cannot hide a leaked handle on any platform.
+                opened = zipfile.ZipFile(archive)
+                with (
+                    patch.object(zipfile, "ZipFile", return_value=opened),
+                    patch.object(history, "save", side_effect=OSError("disk full")),
+                    self.assertRaisesRegex(OSError, "disk full"),
+                ):
+                    history.ingest("binance", ["BTC"], ["2025-01"])
+                self.assertIsNone(opened.fp)
                 for _ in range(2):
                     history.ingest("binance", ["BTC"], ["2025-01"])
                 d = history.catalog()["datasets"][0]

@@ -69,8 +69,8 @@ def save(con, base, rows, source, step, trade=False):
         meta = folder / "info.json"
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             raw = Path(temp) / "rows.csv"
-            with raw.open("w") as out:
-                writer = csv.writer(out)
+            with raw.open("w", encoding="utf-8", newline="") as out:
+                writer = csv.writer(out, lineterminator="\n")
                 for row in group:
                     t = row[0]
                     key = row[1] if trade else t
@@ -100,7 +100,8 @@ def save(con, base, rows, source, step, trade=False):
                 n: "BIGINT" if n in ("t", "id") else "DECIMAL(36,14)" for n in names
             }
             con.execute(
-                f"create or replace temp table incoming as select * from read_csv(?,columns={schema},header=false)",
+                "create or replace temp table incoming as select * from read_csv("
+                f"?,columns={schema},header=false,auto_detect=false,delim=',')",
                 [str(raw)],
             )
             sql = "select * from incoming"
@@ -217,10 +218,9 @@ def month(con, asset, ym, trade=False):
             for day, sha in saved["parts"].items()
         ):
             return
-    stream = io.TextIOWrapper(zipfile.ZipFile(path).open(name[:-3] + "csv"))
     source = "Binance Spot · data.binance.vision"
 
-    def rows():
+    def rows(stream):
         for r in csv.reader(stream):
             if r[0] == "timestamp":
                 continue
@@ -236,8 +236,12 @@ def month(con, asset, ym, trade=False):
                 i = 1
                 yield [us // 1000000, *r[i : i + 5]]
 
-    with stream:
-        save(con, base, rows(), source, 60, trade)
+    with (
+        zipfile.ZipFile(path) as archive,
+        archive.open(name[:-3] + "csv") as member,
+        io.TextIOWrapper(member, encoding="utf-8", newline="") as stream,
+    ):
+        save(con, base, rows(stream), source, 60, trade)
     parts = {}
     for t in range(begin, end, DAY):
         day = "date=" + iso(t)
