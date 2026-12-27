@@ -17,7 +17,7 @@ QF_LIVE=0 target/release/quantforge-api
 (cd dashboard && npm start)
 ```
 
-Probe `curl -fsS http://127.0.0.1:3000/api/health` and run `node dashboard/smoke.mjs` against the bundled fixture. Place verified depth-10 recordings in data/recordings before startup or pass paths as arguments. Keep it read-only and retain its digest. Remove QF_LIVE=0 to enable public Kraken depth and trades. No keys are required. See [dashboard usage](README.md#research-dashboard) for limits and optional SDK setup.
+Probe `curl -fsS http://127.0.0.1:3000/api/health` and run `node dashboard/smoke.mjs` against the bundled fixture. Place verified depth-10 recordings in data/recordings before startup or pass paths as arguments. Keep it read-only and retain its digest. Remove QF_LIVE=0 to enable public Kraken depth and trades. No keys are required. See [dashboard usage](docs/engineering.md#research-dashboard) for limits and optional SDK setup.
 
 Both default listeners are loopback-only and unauthenticated. For an owner-only Codex HTTP Preview, bind only Next.js to 0.0.0.0 on the configured private preview port. Isolate them from untrusted users and workloads. Do not expose either port publicly. Use process-level memory and CPU limits appropriate to your own recordings. Monitor health, HTTP errors and memory. A null book indicates unavailable or stale public data. A 429 indicates both simulation slots are occupied. Retry after a run finishes.
 

@@ -120,7 +120,7 @@ Single wall-clock runs on the two-core Linux cloud host with 8 GiB RAM. The benc
 
 The larger dataset used 74.1% less disk space. Full Parquet inspection was slower because it checks file hashes and decodes embedded event JSON. Partition selection helps date-scoped analytics. The benchmark does not establish backtest memory usage or compression ratios for live feeds.
 
-Reproduce after the [cloud setup](README.md#historical-storage-and-duckdb) with a 4 MiB batch and a 64 MiB DuckDB budget.
+Reproduce after the [cloud setup](docs/engineering.md#historical-storage-and-duckdb) with a 4 MiB batch and a 64 MiB DuckDB budget.
 
 ```bash
 .venv/bin/python scripts/verify_storage.py fixtures/synthetic_btcusd.jsonl
@@ -132,7 +132,7 @@ No raw recordings or build products are committed. Keep the digest and manifest 
 
 ## Milestone 4 validation
 
-The [Python research SDK](README.md#python-research-sdk) uses the Rust engine for native strategies and trusted Python callbacks. The cloud release build passed formatting, strict Clippy with default and all features, 50 Rust tests and offline verification. All six integration tests passed against the installed CPython 3.12 wheel, including CLI parity, suffix isolation, callback errors, walk-forward evaluation and seeded block resampling. All five strategies produced identical reports and equity paths across JSONL and Parquet on both saved Kraken captures (811 and 167 events).
+The [Python research SDK](docs/engineering.md#python-research-sdk) uses the Rust engine for native strategies and trusted Python callbacks. The cloud release build passed formatting, strict Clippy with default and all features, 50 Rust tests and offline verification. All six integration tests passed against the installed CPython 3.12 wheel, including CLI parity, suffix isolation, callback errors, walk-forward evaluation and seeded block resampling. All five strategies produced identical reports and equity paths across JSONL and Parquet on both saved Kraken captures (811 and 167 events).
 
 Two runs of `python scripts/research_demo.py` produced byte-identical JSON. On 687 synthetic events, three rolling folds used 300 training events and 120 test events each. All selected the 5/16 moving averages. Test fill counts were 0, 1 and 0, with net P&L of $0, −$126.33 and $0. The final 27 events could not form another test window. The demo uses 1,000 bootstrap paths per strategy with block length 8 and seed 42. One out-of-sample fill cannot establish trading performance.
 
@@ -140,7 +140,7 @@ Two runs of `python scripts/research_demo.py` produced byte-identical JSON. On 6
 
 ## Milestone 5 validation
 
-The [dashboard quickstart](README.md#research-dashboard) covers restart and smoke testing. Formatting, strict workspace Clippy, 51 Rust tests, the Next.js production build and proxy smoke tests passed in the cloud. Chromium exercised live public Kraken depth, replay and pause, both strategies, selection and JSON download. Page width checks passed at 390 and 1440 pixels. On the synthetic fixture at 50% allocation, 26 bp taker fee and zero latency and extra slippage, MA 5/16 returned −$497.44 across four fills and buy-and-hold returned −$129.89 on one fill. These are regression examples only.
+The [dashboard quickstart](docs/engineering.md#research-dashboard) covers restart and smoke testing. Formatting, strict workspace Clippy, 51 Rust tests, the Next.js production build and proxy smoke tests passed in the cloud. Chromium exercised live public Kraken depth, replay and pause, both strategies, selection and JSON download. Page width checks passed at 390 and 1440 pixels. On the synthetic fixture at 50% allocation, 26 bp taker fee and zero latency and extra slippage, MA 5/16 returned −$497.44 across four fills and buy-and-hold returned −$129.89 on one fill. These are regression examples only.
 
 Known limits include in-memory replay and comparisons, BTC/USD depth 10, two native strategies and private single-user access. The SDK remains necessary for Python callbacks. No dashboard load benchmark was performed. Milestone 6 should profile memory, latency and rendering before deployment.
 
@@ -174,7 +174,7 @@ cargo bench --locked -p quantforge-backtester --bench replay_bench -- --sample-s
 
 ## Milestone 7 validation
 
-The [private dashboard](README.md#research-dashboard) now starts on verified recorded data. The previous audit describes the earlier 10,000-event API. The new startup budget is 200,000 events total. The live mode is for observation only. Backtests use immutable recordings or the explicitly selected synthetic fixture.
+The [private dashboard](docs/engineering.md#research-dashboard) now starts on verified recorded data. The previous audit describes the earlier 10,000-event API. The new startup budget is 200,000 events total. The live mode is for observation only. Backtests use immutable recordings or the explicitly selected synthetic fixture.
 
 | Market | Observed events | Trades | Capture | Digest prefix |
 | --- | ---: | ---: | ---: | --- |

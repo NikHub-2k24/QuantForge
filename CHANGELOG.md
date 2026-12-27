@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added historical candle research, paper simulation and Strategy Lab with optional isolated Python execution.
+- Bounded HTTP payloads and exchange imports, restricted browser origins, added CSP and reduced sensitive error output.
 - Documented private reporting, contributor checks and third-party notices. Added scheduled dependency reviews.
 
 ## 0.1.0 — source release candidate
