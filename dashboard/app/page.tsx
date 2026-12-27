@@ -96,7 +96,8 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   if (!res.ok) throw Error((await res.text()).slice(0, 150));
   return res.json();
 }
-import { TerminalChart } from "./terminal-chart";
+import { TerminalChart, type Mark } from "./terminal-chart";
+import { Compare, Save } from "./experiments";
 import { Shell, usePref } from "./shell";
 export default function Page() {
   const [explore, source] = useState(false),
@@ -184,7 +185,9 @@ export default function Page() {
           </button>
         </div>
       )}
-      {mode === 3 ? (
+      {page === 5 ? (
+        <Compare />
+      ) : mode === 3 ? (
         <Research page={page} go={go} />
       ) : !catalog ? (
         <p>{error || "Checking dataset availability…"}</p>
@@ -318,6 +321,8 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
     [pos, seek] = useState(0),
     [playing, play] = useState(false),
     [speed, rate] = useState(10);
+  const [marks, setMarks] = useState<Mark[]>([]),
+    [overlay, show] = useState(false);
   const [depth, setDepth] = useState<{ pos: number; frame: Frame }>();
   const [depthError, depthFail] = useState(false);
   useEffect(() => {
@@ -388,6 +393,7 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
       <Market
         pair={dataset.symbol}
         trades={visible}
+        marks={overlay ? marks.filter((m) => m.t <= data.times[pos]) : []}
         book={depth?.pos === pos ? depth.frame : null}
         time={data.times[pos]}
         live={false}
@@ -423,6 +429,9 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
               seek(+e.target.value);
             }}
           />
+          <button aria-pressed={overlay} onClick={() => show(!overlay)}>
+            Fills
+          </button>
           <span>
             {pos + 1} / {last + 1}
           </span>
@@ -467,6 +476,7 @@ function Playback({ query, dataset }: { query: string; dataset: Dataset }) {
         {depthError && <p>Depth unavailable. Reload the recording.</p>}
       </Market>
       <Results
+        onMarks={setMarks}
         query={query}
         dataset={dataset}
         start={data.start}
@@ -538,7 +548,9 @@ function Market({
   time,
   live,
   children,
+  marks,
 }: {
+  marks?: Mark[];
   pair: string;
   trades: Trade[];
   book?: Frame | null;
@@ -571,7 +583,7 @@ function Market({
           </small>
         )}
         <strong>{candles.length ? "$" + fmt(candles.at(-1)?.c) : "—"}</strong>
-        <TerminalChart data={candles} />
+        <TerminalChart data={candles} marks={marks} />
         <div className="row">
           {candles.length ? clock(candles[0].t) : "No prints yet"}
           <span>{time ? stamp(time) : "Awaiting market data"}</span>
@@ -615,6 +627,7 @@ function Market({
 }
 
 const Results = memo(function Results({
+  onMarks,
   query,
   dataset,
   start,
@@ -624,13 +637,14 @@ const Results = memo(function Results({
   dataset: Dataset;
   start: number;
   count: number;
+  onMarks: (m: Mark[]) => void;
 }) {
   const asset = dataset.symbol.split("/")[0];
   const initial = {
     ...defaults,
     allocation: asset === "BTC" ? 50 : asset === "ETH" ? 2 : 0.1,
   };
-  const [params, configure] = useState(initial),
+  const [params, configure] = usePref("book." + dataset.symbol, initial),
     [runs, save] = useState<Result[]>([]),
     [index, select] = useState(0),
     [error, fail] = useState(""),
@@ -694,11 +708,23 @@ const Results = memo(function Results({
 
   useEffect(() => {
     const c = new AbortController();
-    run(initial, c.signal);
+    run(params, c.signal);
     return () => c.abort();
   }, [query]);
   const r = runs[index],
     m = r?.report.metrics;
+  useEffect(() => {
+    if (r)
+      onMarks(
+        r.report.fills
+          .slice(-300)
+          .map((f) => ({
+            buy: f.side === "buy",
+            price: +f.price,
+            t: Math.floor(f.timestamp_ns / 1000000),
+          })),
+      );
+  }, [r, onMarks]);
   return (
     <>
       <section>
@@ -819,6 +845,54 @@ const Results = memo(function Results({
                 ))}
               </tbody>
             </table>
+          </section>
+          <section>
+            <h2>
+              Book experiment · {r.report.execution_summary.orders_submitted}{" "}
+              orders · {r.report.fills.length} fills
+            </h2>
+            <Save
+              run={{
+                name: "",
+                market: dataset.symbol,
+                dataset: dataset.digest,
+                period: query
+                  .split("&")
+                  .slice(1)
+                  .map((x) => stamp(+x.split("=")[1]))
+                  .join(" – "),
+                strategy: name(r.params),
+                capital: r.params.capital,
+                parameters:
+                  r.params.allocation +
+                  "% · fee/slip " +
+                  r.params.fee +
+                  "/" +
+                  r.params.slippage +
+                  " bp · " +
+                  r.params.latency +
+                  " ms",
+                profit: Number(m.net_pnl_usd),
+                returnPct: (100 * Number(m.net_pnl_usd)) / r.params.capital,
+                drawdown: Number(m.max_drawdown_pct),
+                fees: Number(m.total_fees_paid_usd),
+                slip: slippage(r),
+                orders: r.report.execution_summary.orders_submitted,
+                fills: r.report.fills.length,
+                sharpe: m.sharpe_ratio == null ? null : Number(m.sharpe_ratio),
+                sortino:
+                  m.sortino_ratio == null ? null : Number(m.sortino_ratio),
+                benchmark: "Cash",
+                excess: (100 * Number(m.net_pnl_usd)) / r.params.capital,
+                curve: r.curve.map((x, i) => [
+                  (x.timestamp_ns - r.curve[0].timestamp_ns) /
+                    (r.curve.at(-1)!.timestamp_ns - r.curve[0].timestamp_ns ||
+                      1),
+                  (100 * Number(x.equity_usd)) / r.params.capital,
+                  -Number(x.drawdown_pct),
+                ]),
+              }}
+            />
           </section>
           <div className="pair">
             {[false, true].map((d) => (

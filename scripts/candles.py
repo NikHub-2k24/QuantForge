@@ -2,7 +2,7 @@
 
 from collections import deque
 from decimal import Decimal as D
-import json, sys, time
+import json, sys, time, math
 from history import ROOT, DAY, FRAMES, catalog, db, digest, epoch, iso
 
 
@@ -40,26 +40,84 @@ class Account:
         self.trades = 0
         self.long = False
 
-    def mark(self, o, c, fee, slip):
-        if self.long and not self.qty:
-            cost = self.cash / (1 + fee)
-            self.qty = cost / (o * (1 + slip))
-            self.fees += self.cash - cost
-            self.cash = D(0)
+        self.turnover = self.slippage = self.gains = self.losses = D(0)
+        self.wins = self.closed = self.exposed = self.n = 0
+        self.mean = self.m2 = self.down = 0.0
+        self.events = deque(maxlen=300)
+        self.stopped = False
+
+    def mark(self, t, o, c, fee, slip, allocation, limit):
+        buy = self.long and not self.qty and not self.stopped
+        sell = self.qty and (not self.long or self.stopped)
+        if buy or sell:
+            price = o * (1 + slip if buy else 1 - slip)
+            if buy:
+                self.budget = self.cash * allocation
+                amount = self.budget / (1 + fee)
+                size = self.qty = amount / price
+                paid = self.budget - amount
+                self.cash -= self.budget
+            else:
+                size = self.qty
+                amount = size * price
+                paid = amount * fee
+                self.cash += amount - paid
+                self.qty = D(0)
+                net = amount - paid - self.budget
+                self.closed += 1
+                self.wins += int(net > 0)
+                self.gains += max(net, D(0))
+                self.losses += max(-net, D(0))
+            self.slippage += size * abs(price - o)
+            self.turnover += amount
+            self.fees += paid
             self.trades += 1
-        elif not self.long and self.qty:
-            proceeds = self.qty * o * (1 - slip)
-            self.fees += proceeds * fee
-            self.cash = proceeds * (1 - fee)
-            self.qty = D(0)
-            self.trades += 1
+            self.events.append(
+                dict(
+                    t=t * 1000,
+                    buy=bool(buy),
+                    price=float(price),
+                    qty=float(size),
+                    fee=float(paid),
+                )
+            )
+        previous = self.value
         self.value = self.cash + self.qty * c
         self.peak = max(self.peak, self.value)
-        self.draw = max(self.draw, 100 * (1 - self.value / self.peak))
+        self.dd = 100 * (1 - self.value / self.peak)
+        self.draw = max(self.draw, self.dd)
+        if limit and self.dd >= limit:
+            self.stopped = True
+        self.exposed += int(self.qty > 0)
+        self.n += 1
+        r = float(self.value / previous - 1)
+        delta = r - self.mean
+        self.mean += delta / self.n
+        self.m2 += delta * (r - self.mean)
+        self.down += min(r, 0) ** 2
 
-    def report(self):
+    def report(self, annual):
         return dict(
             equity=float(self.value),
+            pnl=float(self.value - self.initial),
+            orders=self.trades,
+            events=list(self.events),
+            stopped=self.stopped,
+            turnover=float(self.turnover),
+            slippage=float(self.slippage),
+            win=100 * self.wins / self.closed if self.closed else None,
+            factor=float(self.gains / self.losses) if self.losses else None,
+            exposure=100 * self.exposed / self.n,
+            sharpe=(
+                self.mean * math.sqrt(annual * (self.n - 1) / self.m2)
+                if self.n > 1 and self.m2 > 0
+                else None
+            ),
+            sortino=(
+                self.mean * math.sqrt(annual * self.n / self.down)
+                if self.down
+                else None
+            ),
             fees=float(self.fees),
             trades=self.trades,
             drawdown=float(self.draw),
@@ -67,7 +125,9 @@ class Account:
         )
 
 
-def compare(rows, total, capital, fee, slip, fast, slow):
+def compare(
+    rows, total, capital, fee, slip, fast, slow, allocation=D(1), limit=D(0), step=3600
+):
     cross, hold = Account(capital), Account(capital)
     window = deque()
     short = long = D(0)
@@ -75,8 +135,8 @@ def compare(rows, total, capital, fee, slip, fast, slow):
     stride = (total + 599) // 600
     count = 0
     for t, o, h, l, c, v in rows:
-        cross.mark(o, c, fee, slip)
-        hold.mark(o, c, fee, slip)
+        cross.mark(t, o, c, fee, slip, allocation, limit)
+        hold.mark(t, o, c, fee, slip, D(1), D(0))
         hold.long = True
         # Close t can only change the next bar's target.
         short += c
@@ -97,13 +157,17 @@ def compare(rows, total, capital, fee, slip, fast, slow):
             c=float(c),
             v=bar["v"] + float(v),
             equity=float(cross.value),
+            hold=float(hold.value),
+            dd=float(cross.dd),
+            holdDD=float(hold.dd),
+            end=t * 1000,
         )
         count += 1
     if count != total:
         raise ValueError("Incomplete coverage")
     return dict(
-        cross=cross.report(),
-        hold=hold.report(),
+        cross=cross.report(365 * DAY / step),
+        hold=hold.report(365 * DAY / step),
         chart=chart,
         count=count,
         stride=stride,
@@ -118,10 +182,14 @@ def run(p):
     start, end = epoch(p["start"]), epoch(p["end"]) + DAY
     unit, step = FRAMES[d["frame"]], FRAMES[p["frame"]]
     capital, fee, slip = [D(str(p[k])) for k in ("capital", "fee", "slip")]
+    allocation = D(str(p.get("allocation", 100)))
+    limit = D(str(p.get("limit", 0)))
     fast, slow = p["fast"], p["slow"]
     if not (
         epoch(d["start"]) <= start < end <= epoch(d["end"]) + DAY
         and step % unit == 0
+        and 0 < allocation <= 100
+        and 0 <= limit <= 100
         and 0 < capital <= 10**12
         and 0 <= fee <= 500
         and 0 <= slip <= 500
@@ -138,6 +206,9 @@ def run(p):
             slip / 10000,
             fast,
             slow,
+            allocation / 100,
+            limit,
+            step,
         )
     result["seconds"] = time.perf_counter() - started
     if sys.platform.startswith("linux"):

@@ -95,3 +95,16 @@ class History(unittest.TestCase):
                 checksum.write_text("invalid")
                 with self.assertRaises(ValueError):
                     history.ingest("binance", ["BTC"], ["2025-01"])
+
+    def test_drawdown_stop_uses_next_open(self):
+        rows = [
+            (i, D(o), D(10), D(1), D(c), 1)
+            for i, (o, c) in enumerate([(1, 1), (2, 2), (10, 5), (4, 6), (8, 9)])
+        ]
+        r = compare(rows, 5, D(100), D(0), D(0), 1, 2, D(".5"), D(20))
+        m = r["cross"]
+        self.assertEqual([x["t"] for x in m["events"]], [2000, 3000])
+        self.assertEqual((m["pnl"], m["orders"], m["win"]), (-30, 2, 0))
+        self.assertEqual(m["turnover"], 70)
+        self.assertTrue(m["stopped"])
+        self.assertFalse(r["hold"]["stopped"])

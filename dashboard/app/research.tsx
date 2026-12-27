@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { usePref } from "./shell";
+import { Save } from "./experiments";
 import { TerminalChart } from "./terminal-chart";
 import { Watch, Coin } from "./watch";
 import { fmt } from "./charts";
@@ -18,6 +19,23 @@ export type Data = {
   last: number;
 };
 type Metrics = {
+  pnl: number;
+  orders: number;
+  exposure: number;
+  turnover: number;
+  win: number | null;
+  factor: number | null;
+  sharpe: number | null;
+  sortino: number | null;
+  slippage: number;
+  events: {
+    t: number;
+    buy: boolean;
+    price: number;
+    qty: number;
+    fee: number;
+  }[];
+  stopped: boolean;
   pct: number;
   fees: number;
   trades: number;
@@ -25,7 +43,13 @@ type Metrics = {
   equity: number;
 };
 export type Run = {
-  chart: (Candle & { equity: number })[];
+  chart: (Candle & {
+    equity: number;
+    hold: number;
+    dd: number;
+    holdDD: number;
+    end: number;
+  })[];
   count: number;
   stride: number;
   seconds: number;
@@ -144,6 +168,8 @@ const labels = {
   slow: "Slow MA",
   fee: "Fee · bp",
   slip: "Slip · bp",
+  allocation: "MA allocation %",
+  limit: "MA stop DD %",
 };
 function Study({
   d,
@@ -156,10 +182,12 @@ function Study({
   items: Data[];
   pick: (id: string) => void;
 }) {
-  const [p, set] = usePref("study." + d.id, {
+  const [p, set] = usePref("study9." + d.id, {
     start: d.start,
     end: d.end,
     capital: 10000,
+    allocation: 100,
+    limit: 0,
     fee: 10,
     slip: 2,
     fast: 10,
@@ -170,6 +198,13 @@ function Study({
     [error, fail] = useState(""),
     [pos, seek] = useState(0),
     [playing, play] = useState(false);
+  const [strategy, select] = usePref("strategy", "cross"),
+    [benchmark, bench] = usePref("benchmark", "Buy & hold"),
+    [visible, mark] = useState(true);
+  const hold = strategy === "hold",
+    m = hold ? result?.hold : result?.cross;
+  const excess =
+    m && result ? m.pct - (benchmark === "Cash" ? 0 : result.hold.pct) : null;
   const quote = d.pair.split("/")[1];
   useEffect(() => {
     const c = new AbortController();
@@ -221,6 +256,20 @@ function Study({
         <section>
           <h2>Simulation parameters</h2>{" "}
           <form onSubmit={(e) => e.preventDefault()}>
+            <label>
+              Strategy
+              <select value={strategy} onChange={(e) => select(e.target.value)}>
+                <option value="cross">MA crossover</option>
+                <option value="hold">Buy & hold</option>
+              </select>
+            </label>
+            <label>
+              Benchmark
+              <select value={benchmark} onChange={(e) => bench(e.target.value)}>
+                <option>Buy &amp; hold</option>
+                <option>Cash</option>
+              </select>
+            </label>
             {(["start", "end"] as const).map((k) => (
               <label key={k}>
                 {k === "start" ? "Start UTC" : "End UTC"}
@@ -254,12 +303,98 @@ function Study({
                 {labels[k]}
                 <input
                   type="number"
+                  disabled={
+                    hold && ["allocation", "limit", "fast", "slow"].includes(k)
+                  }
                   value={p[k]}
                   onChange={(e) => set({ ...p, [k]: Number(e.target.value) })}
                 />
               </label>
             ))}
           </form>
+          <p className="hint">
+            Updates automatically. MA drawdown stop exits at the next open and
+            blocks re-entry. Zero disables it. Hold always invests 100%.
+          </p>
+          {m && result && (
+            <>
+              <div className="facts">
+                {Object.entries({
+                  "Net P&L": m.pnl,
+                  "Return %": m.pct,
+                  "Excess pp": excess,
+                  "Max DD %": m.drawdown,
+                  Sharpe: m.sharpe,
+                  Sortino: m.sortino,
+                  "Win %": m.win,
+                  "Profit factor": m.factor,
+                  Fees: m.fees,
+                  Turnover: m.turnover,
+                  Orders: m.orders,
+                  Fills: m.trades,
+                  "Time long %": m.exposure,
+                  "Slip cost": m.slippage,
+                }).map(([k, v]) => (
+                  <div key={k}>
+                    <small>{k}</small>
+                    <strong>{fmt(v)}</strong>
+                  </div>
+                ))}
+              </div>
+              <small>
+                Annualized close returns · zero hurdle. Win rate uses closed
+                trades. — means insufficient observations, no losses or zero
+                denominator. {m.stopped ? "Drawdown stop triggered." : ""}
+              </small>
+              <Save
+                run={{
+                  name: "",
+                  market: d.pair,
+                  dataset: d.id,
+                  period: p.start + " – " + p.end,
+                  strategy: hold ? "Buy & hold" : "MA crossover",
+                  capital: p.capital,
+                  parameters:
+                    p.frame +
+                    " · " +
+                    (hold
+                      ? "100%"
+                      : p.fast +
+                        "/" +
+                        p.slow +
+                        " · " +
+                        p.allocation +
+                        "% · stop " +
+                        p.limit +
+                        "%") +
+                    " · fee/slip " +
+                    p.fee +
+                    "/" +
+                    p.slip +
+                    " bp",
+                  profit: m.pnl,
+                  returnPct: m.pct,
+                  drawdown: m.drawdown,
+                  fees: m.fees,
+                  slip: m.slippage,
+                  orders: m.orders,
+                  fills: m.trades,
+                  sharpe: m.sharpe,
+                  sortino: m.sortino,
+                  benchmark,
+                  excess,
+                  curve: [
+                    [0, 100, 0],
+                    ...result.chart.map((b, i) => [
+                      Math.min(1, ((i + 1) * result.stride) / result.count),
+                      (100 * (hold ? b.hold : b.equity)) / p.capital,
+                      -(hold ? b.holdDD : b.dd),
+                    ]),
+                  ],
+                }}
+              />
+            </>
+          )}
         </section>
       )}
       <div className="overview">
@@ -298,7 +433,19 @@ function Study({
           )}
           {result ? (
             <>
-              <TerminalChart data={chart}>
+              <TerminalChart
+                data={chart}
+                marks={
+                  page === 3 && visible
+                    ? m?.events.filter((x) => x.t <= (chart.at(-1)?.end ?? 0))
+                    : []
+                }
+              >
+                {page === 3 && (
+                  <button aria-pressed={visible} onClick={() => mark(!visible)}>
+                    Fills
+                  </button>
+                )}
                 {available.map((f) => (
                   <button
                     key={f}
@@ -341,6 +488,41 @@ function Study({
         </section>
         <Watch d={d} items={items} pick={pick} result={result} />
       </div>
+      {page === 3 && m && (
+        <section>
+          <details>
+            <summary>
+              Simulated executions · latest {m.events.length} of {m.trades}
+            </summary>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {["Open UTC", "Side", "Price", "Quantity", "Fee"].map(
+                      (h) => (
+                        <th key={h}>{h}</th>
+                      ),
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {m.events.map((x) => (
+                    <tr key={x.t}>
+                      <td>{new Date(x.t).toISOString()}</td>
+                      <td className={x.buy ? "buy" : "sell"}>
+                        {x.buy ? "Buy" : "Sell"}
+                      </td>
+                      <td>{fmt(x.price)}</td>
+                      <td>{fmt(x.qty, 8)}</td>
+                      <td>{fmt(x.fee)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+      )}
       <section>
         <h2>
           Strategy performance · Full period · {quote}
@@ -390,9 +572,9 @@ function Study({
           </table>
         )}
         <p>
-          Long only · Full allocation · Signals at close, fills at next open.
-          Hold enters at the second open. Positions marked at close. No depth,
-          latency or liquidity constraints.
+          Long only · Allocation includes fees · Signals at close, fills at next
+          open. Hold enters at the second open. Positions marked at close. No
+          depth, latency or liquidity constraints.
         </p>
         {result && result.count <= p.slow && (
           <em>Too few bars for a crossover fill</em>
