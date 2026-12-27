@@ -136,9 +136,10 @@ jobs:
               browser = pw.chromium.launch(executable_path=shutil.which("google-chrome"))
               page = browser.new_page(viewport={"width": 1380, "height": 920})
               page.goto("http://127.0.0.1:3000/")
-              for name, label in [("strategy","Strategy Lab"),("replay","Historical Replay")]:
+              for name, label in [("replay","Historical Replay")]:
                   page.get_by_text(label,exact=True).first.click(timeout=15000)
-                  page.wait_for_timeout(2000)
+                  page.get_by_text("Synthetic Test Data",exact=True).first.click(timeout=10000)
+                  page.wait_for_timeout(3000)
                   data = base64.b64encode(page.screenshot(type="jpeg",quality=84)).decode()
                   print("QFIMAGE",name,len(data))
                   for i in range(0,len(data),3000):
