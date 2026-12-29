@@ -5,3 +5,5 @@ Work only on feat/multi-venue-execution in public-demo/. Base public-demo and pu
 Implementation order follows phases 0–7. See EXECUTION.md for methods and operational checks.
 
 - 0 · Record baseline and validate feature branch in static CI
+
+- 1 · Add fixed-point depth routing and verify 432 exhaustive cases

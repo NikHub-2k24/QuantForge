@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test.mjs"
+    "test": "node test.mjs && node --experimental-strip-types execution.test.ts"
   },
   "dependencies": {
     "@astral-sh/ruff-wasm-web": "0.17.8",
