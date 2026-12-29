@@ -7,3 +7,5 @@ Implementation order follows phases 0–7. See EXECUTION.md for methods and oper
 - 0 · Record baseline and validate feature branch in static CI
 
 - 1 · Add fixed-point depth routing and verify 432 exhaustive cases
+
+- 2 · Normalize verified Kraken depth and opt-in Coinbase batches with receipt-time gates
