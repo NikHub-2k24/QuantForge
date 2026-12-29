@@ -1,7 +1,7 @@
 name: Static demo
 on:
   push:
-    branches: [public-demo, public-demo-v2]
+    branches: [public-demo, public-demo-v2, feat/multi-venue-execution]
     paths: ['public-demo/**', '.github/workflows/static-demo.yml']
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
       - run: npm ci
       - run: npm run build
       - run: rustc reference.rs -o reference-bin && node verify.mjs
