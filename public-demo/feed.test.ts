@@ -16,3 +16,23 @@ assert(!eligible([b,undefined],at,defaults))
 assert.throws(()=>normal("1.01","1",0))
 assert.throws(()=>validate({...b,bids:b.asks},1))
 console.log("Feed normalization and quality gates passed")
+import {reconstruct,run} from "./src/execution/replay"
+import {seal,parse,portable,encode} from "./src/execution/storage"
+const rows=[b,b,b2,b2].map((book,i)=>({i,venue:i%2,at:book.at,kind:i<2?"snapshot":"update",book})) as any
+const states=reconstruct(rows)
+const cfg={...defaults,qty:"1",horizon:200}
+const instant=run(states,1,cfg,"Kraken")!
+assert.equal(instant.fills[0].price,10100n)
+assert.equal(run(states,1,{...cfg,latency:200},"Kraken")!.fills[0].price,10200n)
+assert.equal(run(states,1,{...cfg,latency:201},"Kraken"),undefined)
+assert.equal(instant.markout!==null,true)
+assert.throws(()=>reconstruct(rows.slice(1)))
+const gap=reconstruct([...rows.slice(0,2),{at:at+100,venue:0,i:2,kind:"gap"},{...rows[2],kind:"snapshot",i:3}])
+assert(!run(gap,1,{...cfg,latency:200},"Kraken"))
+const same=reconstruct(rows.map((r:any)=>({...r,book:{...b,at:r.at}})))
+assert.equal(run(same,1,{...cfg,slices:2,qty:"5",spacing:200},"Kraken")!.filled,300000000n)
+const file=encode(portable(await seal(rows,"fixture")))
+assert.deepEqual(reconstruct((await parse(file)).rows),states)
+await assert.rejects(parse(file.replace("10100","10110")))
+await assert.rejects(parse("{}"))
+console.log("Replay, TWAP, integrity and chronological checks passed")

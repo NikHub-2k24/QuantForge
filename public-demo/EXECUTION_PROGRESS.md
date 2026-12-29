@@ -9,3 +9,5 @@ Implementation order follows phases 0–7. See EXECUTION.md for methods and oper
 - 1 · Add fixed-point depth routing and verify 432 exhaustive cases
 
 - 2 · Normalize verified Kraken depth and opt-in Coinbase batches with receipt-time gates
+
+- 3 · Add isolated versioned tape storage, gap-aware replay and arrival-time TWAP
