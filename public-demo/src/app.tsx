@@ -1,3 +1,4 @@
+import Execution from "./execution/Execution";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./terminal.css";
@@ -642,6 +643,7 @@ function App() {
         </section>
       )}
       {page === 8 && <Lab />}
+      {page === 9 && <Execution />}
       <footer className="attribution">
         <a href="./index.html">QuantForge demo</a> ·{" "}
         <a href="./licenses.txt">MIT &amp; third-party licenses</a> · Simulation

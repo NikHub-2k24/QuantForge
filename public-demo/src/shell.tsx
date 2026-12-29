@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   CodeXml,
+  Route,
   LayoutDashboard,
   ChartCandlestick,
   History,
@@ -49,6 +50,7 @@ const names = [
   "Data Management",
   "Settings",
   "Strategy Lab",
+  "Execution Analytics",
 ];
 const icons = [
   LayoutDashboard,
@@ -60,6 +62,7 @@ const icons = [
   Database,
   Settings2,
   CodeXml,
+  Route,
 ];
 function Clock() {
   const [time, tick] = useState("");
@@ -117,7 +120,7 @@ export function Shell({
             <a href="./index.html">QuantForge</a>
           </span>
         </div>
-        {[0, 1, 2, 8, 3, 4, 5, 6, 7].map((i) => {
+        {[0, 1, 2, 8, 3, 4, 5, 9, 6, 7].map((i) => {
           const name = names[i];
           const Icon = icons[i];
           return (

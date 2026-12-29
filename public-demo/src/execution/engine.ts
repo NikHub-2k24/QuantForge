@@ -6,7 +6,7 @@ export type Level=[bigint,bigint]
 export type Book={at:number,exchange:number|null,bids:Level[],asks:Level[]}
 export type Pair=[Book,Book]
 export type Settings={buy:boolean,qty:string,fees:number[],cuts:number[],min:string[],floor:number[],skew:number,age:number,latency:number,slices:number,spacing:number,horizon:number}
-export const defaults:Settings={buy:true,qty:"0.1",fees:[26,40],cuts:[0,0],min:["0.00006","0.00000001"],floor:[50,100],skew:250,age:2000,latency:0,slices:1,spacing:500,horizon:1000}
+export const defaults:Settings={buy:true,qty:"0.05",fees:[26,26],cuts:[0,0],min:["0.00006","0.00000001"],floor:[50,100],skew:250,age:2000,latency:0,slices:1,spacing:500,horizon:1000}
 export const btc=(q:bigint)=>Number(q)/1e8
 export const usd=(x:bigint)=>Number(x)/1e14
 export const min=(a:bigint,b:bigint)=>a<b?a:b

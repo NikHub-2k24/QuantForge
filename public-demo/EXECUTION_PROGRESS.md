@@ -11,3 +11,5 @@ Implementation order follows phases 0–7. See EXECUTION.md for methods and oper
 - 2 · Normalize verified Kraken depth and opt-in Coinbase batches with receipt-time gates
 
 - 3 · Add isolated versioned tape storage, gap-aware replay and arrival-time TWAP
+
+- 4 · Integrate tenth workspace with decision snapshots, cost attribution and research exports
