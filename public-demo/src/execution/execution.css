@@ -11,3 +11,7 @@
 .execution summary{cursor:pointer;color:var(--violet);padding-top:12px}
 .execution section{overflow-wrap:anywhere}
 @media(max-width:1250px){.execution .ex-books{grid-template-columns:1fr}.execution .ex-scroll{max-height:180px}}
+.execution .histogram{height:86px;display:flex;align-items:end;gap:4px;border-bottom:1px solid var(--line)}
+.execution .histogram div{flex:1;background:var(--violet);border-radius:3px 3px 0 0}
+.execution .heat{max-height:420px}
+.execution .heat thead{position:sticky;top:0;background:var(--panel)}

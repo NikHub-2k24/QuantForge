@@ -28,6 +28,9 @@ copyFileSync(
   "node_modules/@astral-sh/ruff-wasm-web/ruff_wasm_bg.wasm",
   "dist/ruff.wasm",
 );
+const licensed=process.env.QF_LICENSED_FEEDS==="1";
+if(licensed)write("dist/_headers",read("_headers","utf8").replace("wss://ws.kraken.com;","wss://ws.kraken.com wss://ws-feed.exchange.coinbase.com;"));
+await build({entryPoints:["src/execution/worker.ts"],bundle:true,minify:true,outfile:"dist/study.js",target:"es2022",define:{"process.env.NODE_ENV":'"production"'}});
 const result = await build({
   entryPoints: ["src/app.tsx"],
   bundle: true,
@@ -37,7 +40,7 @@ const result = await build({
   loader: { ".woff2": "file" },
   outfile: "dist/app.js",
   target: "es2022",
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: { LICENSED_FEEDS:JSON.stringify(licensed),"process.env.NODE_ENV": '"production"' },
 });
 const packages = new Set(
   Object.keys(result.metafile.inputs).flatMap(

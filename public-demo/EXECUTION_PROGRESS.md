@@ -13,3 +13,5 @@ Implementation order follows phases 0–7. See EXECUTION.md for methods and oper
 - 3 · Add isolated versioned tape storage, gap-aware replay and arrival-time TWAP
 
 - 4 · Integrate tenth workspace with decision snapshots, cost attribution and research exports
+
+- 5 · Run bounded sensitivity grids in a worker and gate live use on venue permissions

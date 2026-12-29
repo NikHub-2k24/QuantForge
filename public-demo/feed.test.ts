@@ -36,3 +36,12 @@ assert.deepEqual(reconstruct((await parse(file)).rows),states)
 await assert.rejects(parse(file.replace("10100","10110")))
 await assert.rejects(parse("{}"))
 console.log("Replay, TWAP, integrity and chronological checks passed")
+import {study,percentile} from "./src/execution/study"
+import {fixture} from "./src/execution/fixture"
+const timeline=reconstruct((await fixture()).rows)
+const batch=study(timeline,defaults)
+assert(batch.count<=60&&batch.rows.length===31)
+assert.deepEqual(batch,study(timeline,defaults))
+assert.equal(percentile([],0.5),null)
+assert.equal(percentile([9,5,6],.5),6)
+console.log("Deterministic batch and percentiles passed")
