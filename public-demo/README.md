@@ -22,3 +22,11 @@ The landing page uses 286 explicitly synthetic trade prints from the [MIT fixtur
 Run `npm test`, then `rustc reference.rs -o reference-bin && node verify.mjs`. Optionally append paths to downloaded Kraken OHLC response files for additional parity checks. This independent Rust oracle compares candle equity, drawdown, fees and fill counts at every step. It does not certify equivalence to the full Rust depth engine.
 
 After building, run `python browser.py` and `python static_test.py` with Playwright and Chrome or Chromium. Tests intercept static requests from dist without an app server and exercise offline errors, explicit fixture selection, all nine workspaces, chart studies, simulated book validation and local storage. Live market access is intentionally separate from reproducible CI.
+
+## Execution Analytics · Milestone 11
+
+Open **Execution Analytics** in the Research group. Choose **Load synthetic test** for a deterministic software example or import a permitted pair of recorded BTC/USD ladders. The ordinary build does not enable live paired recording. Anonymous connectivity is separate from permission to use, benchmark or redistribute venue data.
+
+[Methods, licensing, dataset format, validation and rollback](EXECUTION.md) · [Progress](EXECUTION_PROGRESS.md)
+
+The existing Workers configuration runs from the **repository root** with Node 22 and `npm ci --prefix public-demo && npm --prefix public-demo run build`. The static assets are in `public-demo/dist`. The subdirectory instructions above remain useful for local builds. The additional workspace uses a same-origin static Web Worker. No Cloudflare function, server-side compute or external data service is required for replay.
