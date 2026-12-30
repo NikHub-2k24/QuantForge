@@ -1,17 +1,87 @@
-.execution .ex-books{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
-.execution .ex-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.execution .ex-controls label{flex:1;min-width:84px;color:var(--muted);font-size:12px}
-.execution .ex-controls input,.execution select{width:100%;display:block;margin-top:6px}
-.execution .inline{margin:12px 0;flex-wrap:wrap}
-.execution input[type=checkbox]{display:inline-block;width:auto}
-.execution input[type=file]{max-width:210px}
-.execution .level{font-size:12px;background-image:linear-gradient(#ac9aff19,#ac9aff19);background-repeat:no-repeat;background-position:right}
-.execution .ex-table,.execution .ex-scroll{overflow:auto;max-height:345px}
-.execution progress{accent-color:var(--violet);flex:1;margin:0 12px}
-.execution summary{cursor:pointer;color:var(--violet);padding-top:12px}
-.execution section{overflow-wrap:anywhere}
-@media(max-width:1250px){.execution .ex-books{grid-template-columns:1fr}.execution .ex-scroll{max-height:180px}}
-.execution .histogram{height:86px;display:flex;align-items:end;gap:4px;border-bottom:1px solid var(--line)}
-.execution .histogram div{flex:1;background:var(--violet);border-radius:3px 3px 0 0}
-.execution .heat{max-height:420px}
-.execution .heat thead{position:sticky;top:0;background:var(--panel)}
+.execution .ex-books {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.execution .ex-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.execution .ex-controls label {
+  flex: 1;
+  min-width: 84px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.execution .ex-controls input,
+.execution select {
+  width: 100%;
+  display: block;
+  margin-top: 6px;
+}
+.execution .inline {
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+.execution input[type="checkbox"] {
+  display: inline-block;
+  width: auto;
+}
+.execution input[type="file"] {
+  max-width: 210px;
+}
+.execution .level {
+  font-size: 12px;
+  background-image: linear-gradient(#ac9aff19, #ac9aff19);
+  background-repeat: no-repeat;
+  background-position: right;
+}
+.execution .ex-table,
+.execution .ex-scroll {
+  overflow: auto;
+  max-height: 345px;
+}
+.execution progress {
+  accent-color: var(--violet);
+  flex: 1;
+  margin: 0 12px;
+}
+.execution summary {
+  cursor: pointer;
+  color: var(--violet);
+  padding-top: 12px;
+}
+.execution section {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1250px) {
+  .execution .ex-books {
+    grid-template-columns: 1fr;
+  }
+  .execution .ex-scroll {
+    max-height: 180px;
+  }
+}
+.execution .histogram {
+  height: 86px;
+  display: flex;
+  align-items: end;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.execution .histogram div {
+  flex: 1;
+  background: var(--violet);
+  border-radius: 3px 3px 0 0;
+}
+.execution .heat {
+  max-height: 420px;
+}
+.execution .heat thead {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}

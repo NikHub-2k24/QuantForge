@@ -15,3 +15,5 @@ Implementation order follows phases 0–7. See EXECUTION.md for methods and oper
 - 4 · Integrate tenth workspace with decision snapshots, cost attribution and research exports
 
 - 5 · Run bounded sensitivity grids in a worker and gate live use on venue permissions
+
+- 6 · Validate ten workspaces, adverse fills, sequencing, volatility and storage isolation
