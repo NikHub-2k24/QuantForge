@@ -1,0 +1,26 @@
+{
+  "Bequant": [
+    8493,
+    "4e1e61123f016591db793fd096ff7e481abfc325b8ba27975947762b4bdd757f"
+  ],
+  "Binance": [
+    8450,
+    "a7a864100aec5437b4a36a9793b94a6be5828530e617083a457f2175c4667c31"
+  ],
+  "Bitstamp": [
+    8724,
+    "48e148c90ef8bf212610e5dcc9b6f4091a10609d8c7327968b4bc928d13f0361"
+  ],
+  "CEXIO": [
+    8704,
+    "c9d9d986cc0aa4cf95b1136e55ce8042f07e7b9c9c126d376936577e20af901d"
+  ],
+  "Huobi": [
+    8690,
+    "2450fb957fc52a738efc11f30b8fd2a5c7472dd4b5f2fdb26eca80d75e41e820"
+  ],
+  "Kraken": [
+    8750,
+    "4b26fefff71d69161d2917250335394e42abe26c57fd45b486fdc39f8b57aeb9"
+  ]
+}
