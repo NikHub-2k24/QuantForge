@@ -1,0 +1,16 @@
+name: Zenodo review
+on:
+  push:
+    branches: [feat/multi-venue-execution]
+    paths: [.github/workflows/zenodo-review.yml, scripts/zenodo_audit.py]
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -u scripts/zenodo_audit.py
