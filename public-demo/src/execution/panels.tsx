@@ -28,7 +28,17 @@ export function download(data: unknown, name: string, csv = false) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-export function Books({ pair, c }: { pair: Pair; c: Settings }) {
+export function Books({
+  pair,
+  c,
+  names = venues,
+  quote = "USD",
+}: {
+  pair: Pair;
+  c: Settings;
+  names?: readonly string[];
+  quote?: string;
+}) {
   const levels = depth(pair, c),
     merged = new Map<bigint, bigint>();
   for (const [p, q] of levels.flat()) merged.set(p, q + (merged.get(p) ?? 0n));
@@ -47,11 +57,11 @@ export function Books({ pair, c }: { pair: Pair; c: Settings }) {
         return (
           <section key={i}>
             <h2>
-              {venues[i] ?? "Consolidated"}{" "}
+              {names[i] ?? "Consolidated"}{" "}
               <small>{c.buy ? "Asks" : "Bids"}</small>
             </h2>
             <div className="row">
-              <small>USD</small>
+              <small>{quote}</small>
               <small>BTC</small>
               <small>Σ BTC</small>
             </div>

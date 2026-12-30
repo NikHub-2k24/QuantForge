@@ -30,3 +30,12 @@ Open **Execution Analytics** in the Research group. Choose **Load synthetic test
 [Methods, licensing, dataset format, validation and rollback](EXECUTION.md) · [Progress](EXECUTION_PROGRESS.md)
 
 The existing Workers configuration runs from the **repository root** with Node 22 and `npm ci --prefix public-demo && npm --prefix public-demo run build`. The static assets are in `public-demo/dist`. The subdirectory instructions above remain useful for local builds. The additional workspace uses a same-origin static Web Worker. No Cloudflare function, server-side compute or external data service is required for replay.
+
+### Historical BTC/USDT execution
+
+Open **Execution Analytics → Historical BTC/USDT · Zenodo 2022** or use
+`app.html#zenodo`. Pick two venues, side, BTC quantity, fee assumptions in
+basis points and percentage depth haircuts. Navigate matched snapshots or
+choose **Compare matched hours**. The annual study runs locally in a worker.
+Download Hourly JSON for replication or Hourly CSV for spreadsheets.
+[Data attribution, methodology and results](ZENODO.md).

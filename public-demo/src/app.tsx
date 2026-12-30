@@ -434,7 +434,7 @@ function Explore({
   );
 }
 function App() {
-  const [page, go] = useState(0),
+  const [page, go] = useState(location.hash === "#zenodo" ? 9 : 0),
     [pair, select] = useState(pairs[0]),
     [period, interval] = useState(60),
     [sourceMode, mode] = useState("kraken"),

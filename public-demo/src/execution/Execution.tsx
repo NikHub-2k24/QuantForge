@@ -1,3 +1,4 @@
+import History from "./History";
 import StudyPanel from "./StudyPanel";
 import { useState, useEffect, useMemo } from "react";
 import { check, defaults, models, venues } from "./engine";
@@ -23,6 +24,7 @@ const labels = {
   import: "Imported · unverified",
 };
 export default function Execution() {
+  const [history, historical] = useState(location.hash === "#zenodo");
   const [tapes, list] = useState<Tape[]>([]),
     [saved, store] = useState<any[]>([]),
     [tape, pick] = useState<Tape>(),
@@ -94,8 +96,15 @@ export default function Execution() {
     "s · " +
     rows.filter((r) => r.kind === "gap").length +
     " gaps";
+  if (history) return <History back={() => historical(false)} />;
   return (
     <div className="execution">
+      <button
+        disabled={s.online || s.recording || !!s.buffer.length}
+        onClick={() => historical(true)}
+      >
+        Historical BTC/USDT · Zenodo 2022
+      </button>
       <section>
         <h2>
           BTC/USD · venue monitor <small>Public feeds · no order routing</small>

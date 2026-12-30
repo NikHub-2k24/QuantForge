@@ -45,6 +45,15 @@ await build({
   target: "es2022",
   define: { "process.env.NODE_ENV": '"production"' },
 });
+for (const file of readdirSync("zenodo").filter((x) => x.endsWith(".gz")))
+  copyFileSync("zenodo/" + file, "dist/" + file + ".bin");
+await build({
+  entryPoints: ["src/execution/hourly.worker.ts"],
+  bundle: true,
+  minify: true,
+  outfile: "dist/hourly.js",
+  target: "es2022",
+});
 const result = await build({
   entryPoints: ["src/app.tsx"],
   bundle: true,

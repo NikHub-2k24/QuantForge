@@ -4,7 +4,7 @@ import { version, type Tape } from "./storage";
 import { type Settings } from "./engine";
 import { percentile, type study } from "./study";
 const show = (v: number | null) => (v === null ? "—" : num(v, 4));
-function Distribution({ name, values }: { name: string; values: number[] }) {
+export function Distribution({ name, values }: { name: string; values: number[] }) {
   if (!values.length) return <p>{name} · no eligible observations</p>;
   const low = Math.min(...values),
     hi = Math.max(...values);
